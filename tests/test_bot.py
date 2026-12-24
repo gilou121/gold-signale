@@ -1,8 +1,10 @@
+import io
 import json
 import os
 import random
 import sys
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -132,6 +134,26 @@ class Strategie(unittest.TestCase):
 
 
 class Daten(unittest.TestCase):
+    def test_limit(self):
+        def fehler(text):
+            return urllib.error.HTTPError("https://api.twelvedata.com/x", 429, "", {}, io.BytesIO(
+                json.dumps({"code": 429, "status": "error", "message": text}).encode()))
+        gut = io.BytesIO(json.dumps({"status": "ok", "values": [
+            {"datetime": "2026-12-24 10:00:00", "open": "1", "high": "1", "low": "1", "close": "1"}]}).encode())
+        with mock.patch.dict(os.environ, {"TWELVEDATA_KEY": "geheim"}), \
+             mock.patch.object(daten.time, "sleep") as schlaf, \
+             mock.patch.object(daten, "_bremse"), \
+             mock.patch("urllib.request.urlopen") as url:
+            url.side_effect = [fehler("run out of API credits for the current minute"), gut]
+            self.assertEqual(len(daten.kerzen("EUR/USD", "15min", 1)), 1)
+            schlaf.assert_called_once_with(61)
+            schlaf.reset_mock()
+            url.side_effect = [fehler("run out of API credits for the day geheim")]
+            with self.assertRaises(daten.DatenFehler) as e:
+                daten.kerzen("EUR/USD", "15min", 1)
+            self.assertNotIn("geheim", str(e.exception))
+            schlaf.assert_not_called()
+
     def test_h4_zwischenspeicher(self):
         import tempfile
         jetzt = T0 + timedelta(hours=1)

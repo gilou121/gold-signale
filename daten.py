@@ -15,7 +15,7 @@ CACHE = Path(__file__).with_name(".cache")
 KALENDER = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 
 
-PRO_MINUTE = 7  # Gratis-Plan erlaubt 8 Abfragen pro Minute
+PRO_MINUTE = 6  # Gratis-Plan erlaubt 8 pro Minute, 2 bleiben für den anderen Bot
 _abfragen: List[float] = []
 
 
@@ -30,7 +30,8 @@ def _json(url: str, kopf: dict, versuche: int = 3):
             with urllib.request.urlopen(req, timeout=25) as antwort:
                 return json.load(antwort)
         except urllib.error.HTTPError as e:
-            if e.code < 500 and e.code != 429:
+            # Bei 429 (Limit erreicht) entscheidet kerzen() anhand der Antwort, ob Warten hilft
+            if e.code < 500 and (e.code != 429 or "twelvedata" in url):
                 try:
                     return json.load(e)
                 except ValueError:
@@ -66,9 +67,10 @@ def kerzen(symbol: str, intervall: str, anzahl: int,
     for versuch in range(3):
         _bremse()
         d = _json(url, kopf)
-        if d.get("code") != 429 or versuch == 2:
+        # Minutenlimit: warten hilft. Tageslimit: warten hilft nicht.
+        if d.get("code") != 429 or "minute" not in str(d.get("message")) or versuch == 2:
             break
-        time.sleep(61)  # Gratis-Limit: 8 Abfragen pro Minute
+        time.sleep(61)
     if d.get("status") == "error" or "values" not in d:
         text = str(d.get("message", "unbekannte Antwort")).replace(schluessel, "***")
         raise DatenFehler(f"Twelve Data {d.get('code', '')}: {text[:250]}")

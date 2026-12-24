@@ -25,7 +25,7 @@ jobs:
           ref: ${{ github.ref_name }}
 
       # H4-Kerzen aufheben, damit das Tageslimit von Twelve Data reicht
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with:
           path: .cache
           key: h4-forex-${{ github.run_id }}
@@ -46,7 +46,7 @@ jobs:
             python3 signal_bot.py --bot forex
           fi
 
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: always()
         continue-on-error: true
         with:
