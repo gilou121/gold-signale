@@ -27,6 +27,7 @@ Bei wichtigen US-Nachrichten (60 Minuten vorher bis 30 Minuten nachher) steht ei
 - **Testnachricht:** Actions → Gold-Scan → Run workflow
 - **Backtest:** Actions → Backtest → Run workflow, danach den Lauf öffnen und nach unten scrollen
 - **Bot anhalten:** Actions → Gold-Scan → ⋯ → Disable workflow
+- **Wecker:** Der Job „Gold-Scan“ auf cron-job.org startet den Bot alle 15 Minuten. Läuft der GitHub-Schlüssel „Wecker“ ab, dort im Job unter Headers einen neuen eintragen.
 
 ## Einstellungen
 
