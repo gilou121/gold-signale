@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import protokoll
 from daten import DatenFehler, kerzen, nur_handelszeit, us_termine
 from strategie import (H4, M15, Regeln, Setup, analysiere, h4_trend, jetzt_utc,
                        markt_offen)
@@ -137,12 +138,6 @@ def setup_text(z: Setup, kurs: float, jetzt: datetime, news: str, offen: int) ->
             f"⚠️ Trade smart and stay disciplined.")
 
 
-def ablauf_text(z: Setup) -> str:
-    return (f"⌛️ <b>{z.seite} Setup abgelaufen</b>\n"
-            f"Die Limit-Order bei {z.einstieg:.1f} wurde nicht erreicht. "
-            f"Bitte in MetaTrader löschen.")
-
-
 def test_text(m15, h4, setups, jetzt: datetime) -> str:
     trend = {1: "aufwärts (nur Long)", -1: "abwärts (nur Short)", 0: "unklar (nichts tun)"}
     fertig = [x for x in h4 if x.zeit + H4 <= jetzt]
@@ -165,28 +160,31 @@ def test_text(m15, h4, setups, jetzt: datetime) -> str:
 
 # ---------- Ablauf ----------
 
-def meldungen(setups, jetzt: datetime, state: dict):
-    """Liefert (Schlüssel, Art, Setup) für alles, was frisch und noch nicht gemeldet ist."""
-    schon = state["gemeldet"]
+def neue_setups(setups, jetzt: datetime, state: dict):
+    """Frische Setups, die noch nicht gemeldet und nicht schon vorbei sind."""
     for z in setups:
-        neu, ablauf = f"setup-{z.id}", f"ablauf-{z.id}"
-        # Hat der Kurs TP1 oder SL schon erreicht, ist das Setup vorbei
         vorbei = z.status in ("fertig", "abgelaufen") or z.ziele > 0 or z.r_geteilt is not None
-        if neu not in schon:
-            if jetzt - z.zeit <= NICHT_MEHR_MELDEN and not vorbei:
-                yield neu, "setup", z
-        elif (z.status == "abgelaufen" and ablauf not in schon
-              and jetzt - z.ende_zeit <= timedelta(days=1)):
-            yield ablauf, "ablauf", z
+        if (f"setup-{z.id}" not in state["gemeldet"] and not vorbei
+                and jetzt - z.zeit <= NICHT_MEHR_MELDEN):
+            yield z
 
 
-def lauf(test: bool, state: dict, jetzt: datetime) -> None:
+def bericht_faellig(jetzt: datetime, state: dict) -> bool:
+    """Freitagabend, einmal pro Woche."""
+    return (jetzt.weekday() == 4 and jetzt.hour >= 20
+            and state.get("bericht") != f"{jetzt:%G-W%V}")
+
+
+def lauf(test: bool, state: dict, buch: list, jetzt: datetime) -> None:
     if not markt_offen(jetzt) and not test:
         print("Markt geschlossen, nichts zu tun.")
         return
     symbol = umgebung("SYMBOL", "XAU/USD")
     regeln = Regeln(sweep_noetig=umgebung("REQUIRE_SWEEP", "false").lower() == "true")
-    m15 = nur_handelszeit(kerzen(symbol, "15min", 1000))
+    # Läuft ein altes Signal noch, weiter zurück laden (kostet gleich viel)
+    alt = (jetzt - timedelta(days=8)).isoformat()
+    lange = any(protokoll.ist_offen(e) and e["zeit"] < alt for e in buch)
+    m15 = nur_handelszeit(kerzen(symbol, "15min", 5000 if lange else 1000))
     h4 = nur_handelszeit(kerzen(symbol, "4h", 1000), 16)
     if len(m15) < 100 or len(h4) <= regeln.ema_vorlauf:
         raise DatenFehler(f"Zu wenig Kursdaten (M15: {len(m15)}, H4: {len(h4)})")
@@ -201,26 +199,33 @@ def lauf(test: bool, state: dict, jetzt: datetime) -> None:
     elif jetzt - m15[-1].zeit > timedelta(minutes=60):
         print("Kursdaten sind über 60 Minuten alt (Feiertag oder Störung).")
 
-    offen = list(meldungen(setups, jetzt, state))
-    if offen:
+    protokoll.aktualisiere(buch, fertig)
+    for e in protokoll.zu_melden(buch):
+        sende(protokoll.ergebnis_text(e))
+        e["gemeldet"] = True
+        print(f"Ergebnis gesendet: {e['id']}")
+
+    neu = list(neue_setups(setups, jetzt, state))
+    if neu:
         news = news_text(us_termine(jetzt), jetzt)
-        for schluessel, art, z in offen:
-            if art == "setup":
-                laufend = sum(x is not z and x.status in ("wartet", "offen")
-                              and f"setup-{x.id}" in state["gemeldet"] for x in setups)
-                sende(setup_text(z, m15[-1].c, jetzt, news, laufend))
-            else:
-                sende(ablauf_text(z))
-            state["gemeldet"][schluessel] = jetzt.isoformat()
-            print(f"Gesendet: {schluessel}")
+        for z in neu:
+            sende(setup_text(z, m15[-1].c, jetzt, news, sum(map(protokoll.ist_offen, buch))))
+            state["gemeldet"][f"setup-{z.id}"] = jetzt.isoformat()
+            buch.append(protokoll.neuer_eintrag(z))
+            print(f"Gesendet: {z.id}")
+
+    if bericht_faellig(jetzt, state):
+        sende(protokoll.wochenbericht(buch, jetzt))
+        state["bericht"] = f"{jetzt:%G-W%V}"
+        print("Wochenbilanz gesendet.")
     state.pop("stoerung", None)
 
 
 def main() -> int:
-    jetzt, state = jetzt_utc(), lade_state()
+    jetzt, state, buch = jetzt_utc(), lade_state(), protokoll.lade()
     test = "--test" in sys.argv
     try:
-        lauf(test, state, jetzt)
+        lauf(test, state, buch, jetzt)
         return 0
     except DatenFehler as e:
         print(f"FEHLER: {e}")
@@ -235,6 +240,7 @@ def main() -> int:
         return 1
     finally:
         speichere_state(state, jetzt)
+        protokoll.speichere(buch)
 
 
 if __name__ == "__main__":

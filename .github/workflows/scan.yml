@@ -46,7 +46,7 @@ jobs:
       - name: Gemeldete Signale merken
         if: always()
         run: |
-          git add state.json
+          git add state.json protokoll.json
           git diff --cached --quiet && exit 0
           git config user.name "gold-scan"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

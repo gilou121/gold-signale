@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import sys
@@ -9,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import backtest
 import daten
+import protokoll
 import signal_bot as bot
 from strategie import H4, M15, Kerze, Regeln, analysiere, markt_offen, trend_je_m15
 
@@ -153,14 +155,14 @@ class Daten(unittest.TestCase):
 
 
 class Bot(unittest.TestCase):
-    def lauf(self, jetzt, state, k=None):
+    def lauf(self, jetzt, state, k=None, buch=None):
         gesendet = []
         with mock.patch.object(bot, "kerzen", side_effect=lambda s, i, n: h4_reihe() if i == "4h" else self.lang(k)), \
              mock.patch.object(bot, "us_termine", return_value=[]), \
              mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, n=1: k), \
              mock.patch.object(bot, "sende", gesendet.append), \
              mock.patch("builtins.print"):
-            bot.lauf(False, state, jetzt)
+            bot.lauf(False, state, [] if buch is None else buch, jetzt)
         return gesendet
 
     def lang(self, k):
@@ -185,14 +187,32 @@ class Bot(unittest.TestCase):
         self.assertEqual(self.lauf(T0 + 36 * M15, {"gemeldet": {}}, k), [])
         self.assertEqual(self.lauf(T0 + 33 * M15 + timedelta(minutes=91), {"gemeldet": {}}), [])
 
-    def test_ablauf_nur_wenn_gemeldet(self):
-        k = beispiel()[:33] + [Kerze(T0 + i * M15, 106, 107, 105, 106) for i in range(33, 93)]
-        jetzt, state = T0 + 93 * M15, {"gemeldet": {}}
-        self.assertEqual(self.lauf(jetzt, state, k), [])
-        z, = analysiere(k, h4_reihe())
-        state["gemeldet"]["setup-" + z.id] = z.zeit.isoformat()
-        self.assertIn("löschen", self.lauf(jetzt, state, k)[0])
-        self.assertEqual(self.lauf(jetzt, state, k), [])
+    def test_ergebnis_wird_einmal_gemeldet(self):
+        ruhig = [(106, 107, 105, 106)] * 60
+        faelle = [(beispiel(danach=[(103, 120, 102, 119)]), "TP2 erreicht", 2),
+                  (beispiel(danach=[(103, 106, 102, 105), (105, 105, 90, 95)]), "TP1 war vorher", -1),
+                  (beispiel()[:33] + [Kerze(T0 + (33 + i) * M15, *w) for i, w in enumerate(ruhig)],
+                   "löschen", None)]
+        for k, text, r in faelle:
+            state, buch = {"gemeldet": {}}, []
+            self.assertIn("Setup Alert", self.lauf(T0 + 33 * M15, state, k[:33], buch)[0])
+            ende = T0 + len(k) * M15
+            nachricht, = self.lauf(ende, state, k, buch)
+            self.assertIn(text, nachricht)
+            self.assertEqual(buch[0]["r_tp2"], r)
+            self.assertEqual(self.lauf(ende, state, k, buch), [])
+            self.assertEqual(json.loads(json.dumps(buch)), buch)
+
+    def test_wochenbilanz(self):
+        fr = datetime(2026, 12, 18, 20, 5, tzinfo=timezone.utc)
+        self.assertTrue(bot.bericht_faellig(fr, {}))
+        self.assertFalse(bot.bericht_faellig(fr, {"bericht": "2026-W51"}))
+        self.assertFalse(bot.bericht_faellig(fr - timedelta(hours=1), {}))
+        self.assertIn("noch nichts", protokoll.wochenbericht([], fr))
+        e = protokoll.neuer_eintrag(analysiere(beispiel(), h4_reihe())[0])
+        e.update(zeit=fr.isoformat(), status="fertig", r_tp2=-1.0)
+        self.assertIn("0 von 1", protokoll.wochenbericht([e], fr))
+        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r_tp2=-1.0 - i / 99) for i in range(40)], fr))
 
     def test_gueltig_ueber_wochenende(self):
         z, = analysiere(beispiel(), h4_reihe())

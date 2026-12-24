@@ -22,6 +22,12 @@ Sweep, M15-Trend, EMA 9/21, RSI, ADX, Handelszeit und Discount/Premium werden ge
 angezeigt, entscheiden aber nicht mit: Über 4 Jahre haben sie die Ergebnisse nicht verbessert.
 Bei wichtigen US-Nachrichten (60 Minuten vorher bis 30 Minuten nachher) steht eine Warnung dabei.
 
+## Erfolgskontrolle
+
+Der Bot verfolgt jedes gemeldete Signal bis TP2, SL oder Ablauf, schickt das Ergebnis und
+führt Buch in `protokoll.json`. Freitags ab 21 Uhr (im Sommer 22 Uhr) kommt die Wochenbilanz.
+Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
+
 ## Bedienung am Handy
 
 - **Testnachricht:** Actions → Gold-Scan → Run workflow
@@ -54,4 +60,4 @@ Am einfachsten im Browser am Computer. Der Indikator erscheint danach auch in de
 
 ## Dateien
 
-`strategie.py` Regeln · `daten.py` Kurse und Kalender · `signal_bot.py` Meldungen · `backtest.py` Auswertung · `tests/` Prüfungen
+`strategie.py` Regeln · `daten.py` Kurse und Kalender · `signal_bot.py` Meldungen · `protokoll.py` Erfolgskontrolle · `backtest.py` Auswertung · `tests/` Prüfungen
