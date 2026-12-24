@@ -1,0 +1,55 @@
+name: Gold-Scan
+
+on:
+  schedule:
+    # Kurz nach jedem Schluss einer M15-Kerze, Sonntag bis Freitag (UTC)
+    - cron: "2,17,32,47 * * * 0-5"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Testnachricht an Telegram schicken"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gold-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Checkliste prüfen
+        env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KONTO_USD: ${{ secrets.KONTO_USD }}
+          SYMBOL: ${{ vars.SYMBOL }}
+          REQUIRE_SWEEP: ${{ vars.REQUIRE_SWEEP }}
+          TESTLAUF: ${{ inputs.test }}
+        run: |
+          if [ "$TESTLAUF" = "true" ]; then
+            python3 signal_bot.py --test
+          else
+            python3 signal_bot.py
+          fi
+
+      - name: Gemeldete Signale merken
+        if: always()
+        run: |
+          git add state.json
+          git diff --cached --quiet && exit 0
+          git config user.name "gold-scan"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Status aktualisiert"
+          git pull --rebase
+          git push

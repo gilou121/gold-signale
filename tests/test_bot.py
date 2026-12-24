@@ -1,0 +1,183 @@
+import os
+import random
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import backtest
+import daten
+import signal_bot as bot
+from strategie import (H4, M15, Kerze, Regeln, analysiere, atr, ergebnis,
+                       markt_offen, trend_je_m15)
+
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def h4_reihe(richtung=1, n=450):
+    start = T0 - n * H4
+    return [Kerze(start + i * H4, p, p + 2, p - 2, p + richtung)
+            for i in range(n) for p in [4000 + richtung * i]]
+
+
+def reihe(werte):
+    return [Kerze(T0 + i * M15, *w) for i, w in enumerate(werte)]
+
+
+def beispiel(richtung=1):
+    """30 ruhige Kerzen, Sweep, Impuls, FVG, dann Rücklauf mit Ablehnung."""
+    w = [(100, 101, 99, 100)] * 30
+    w += [(100, 100.5, 97, 100),    # 30 Sweep unter 99
+          (100, 105, 100, 105),     # 31 Impuls
+          (105, 107, 102.5, 106),   # 32 FVG 100.5 bis 102.5
+          (106, 106.5, 104, 104.5), # 33
+          (102, 104, 101, 103.5)]   # 34 Rücklauf unter 101.5, Schluss oben
+    if richtung < 0:
+        w = [(200 - o, 200 - l, 200 - h, 200 - c) for o, h, l, c in w]
+    return reihe(w)
+
+
+class Strategie(unittest.TestCase):
+    def test_long_und_short(self):
+        for r, seite in ((1, "LONG"), (-1, "SHORT")):
+            z, = analysiere(beispiel(r), h4_reihe(r))
+            self.assertEqual((z.seite, z.status, z.index, z.einstieg_index),
+                             (seite, "einstieg", 32, 34))
+            self.assertAlmostEqual(z.oben - z.unten, 2)
+            self.assertAlmostEqual(abs(z.tp - z.einstieg), 2 * z.risiko)
+            self.assertGreater((z.einstieg - z.sl) * r, 0)
+
+    def test_falscher_trend(self):
+        self.assertEqual(analysiere(beispiel(), h4_reihe(-1)), [])
+
+    def test_ohne_sweep(self):
+        k = beispiel()
+        k[30] = Kerze(k[30].zeit, 100, 100.5, 99.5, 100)
+        self.assertEqual(analysiere(k, h4_reihe()), [])
+        self.assertEqual(len(analysiere(k, h4_reihe(), Regeln(sweep_noetig=False))), 1)
+
+    def test_schluss_durch_zone(self):
+        k = beispiel()
+        k[34] = Kerze(k[34].zeit, 102, 104, 99, 100)
+        self.assertEqual(analysiere(k, h4_reihe())[0].status, "ungueltig")
+
+    def test_ablauf(self):
+        k = beispiel()[:33] + [Kerze(T0 + i * M15, 106, 107, 105, 106) for i in range(33, 93)]
+        self.assertEqual(analysiere(k, h4_reihe())[0].status, "aktiv")
+        k.append(Kerze(T0 + 93 * M15, 106, 107, 105, 106))
+        self.assertEqual(analysiere(k, h4_reihe())[0].status, "abgelaufen")
+
+    def test_h4_nur_fertige_kerzen(self):
+        h4 = h4_reihe()
+        letzte = h4[-1].zeit + H4
+        # eine riesige Gegenkerze, die während der M15-Kerzen noch läuft
+        h4.append(Kerze(letzte, 4450, 4450, 1, 1))
+        k = [Kerze(letzte + i * M15, 1, 1, 1, 1) for i in range(17)]
+        self.assertEqual(trend_je_m15(k, h4, Regeln()), [1] * 16 + [-1])
+
+    def test_kein_blick_in_die_zukunft(self):
+        """Mit weniger Kerzen muss dasselbe herauskommen wie im Rückblick."""
+        rnd, p, k = random.Random(3), 4000.0, []
+        for i in range(3000):
+            c = p + rnd.gauss(0.05, 3) * (4 if rnd.random() < .08 else 1)
+            k.append(Kerze(T0 + i * M15, p, max(p, c) + rnd.random() * 2,
+                           min(p, c) - rnd.random() * 2, c))
+            p = c
+        h4 = h4_reihe()
+        ganz = analysiere(k, h4)
+        self.assertGreater(sum(z.status == "einstieg" for z in ganz), 10)
+        for n in range(200, 3000, 137):
+            soll = [(z.id, z.einstieg_zeit if (z.einstieg_index or n) < n else None)
+                    for z in ganz if z.index < n]
+            ist = [(z.id, z.einstieg_zeit) for z in analysiere(k[:n], h4)]
+            self.assertEqual(ist, soll)
+        # Der Bot sieht nur die letzten 1000 Kerzen: gleiche Zonen am Ende
+        kurz = {z.id for z in analysiere(k[-1000:], h4) if z.index > 700}
+        lang = {z.id for z in ganz if z.index > 2700}
+        self.assertEqual(kurz, lang)
+
+    def test_sl_vor_tp(self):
+        z, = analysiere(beispiel(), h4_reihe())
+        self.assertEqual(ergebnis(z, [Kerze(T0, 103, 999, 1, 103)]), "SL")
+        self.assertIsNone(ergebnis(z, []))
+
+    def test_handelszeit(self):
+        u = lambda *a: datetime(*a, tzinfo=timezone.utc)
+        self.assertTrue(markt_offen(u(2026, 12, 24, 11)))
+        self.assertFalse(markt_offen(u(2026, 12, 24, 22, 30)))  # Tagespause Winter
+        self.assertFalse(markt_offen(u(2026, 7, 1, 21, 30)))    # Tagespause Sommer
+        self.assertFalse(markt_offen(u(2026, 12, 26, 12)))
+        self.assertFalse(markt_offen(u(2026, 12, 27, 22, 30)))
+        self.assertTrue(markt_offen(u(2026, 12, 27, 23, 5)))
+
+
+class Daten(unittest.TestCase):
+    def test_kerzen_lesen(self):
+        roh = [{"datetime": "2026-12-24 10:15:00", "open": "2", "high": "3", "low": "1", "close": "2"},
+               {"datetime": "2026-12-24 10:00:00", "open": "1", "high": "3", "low": "1", "close": "2"}]
+        k = daten.lese_kerzen(roh)
+        self.assertEqual([x.o for x in k], [1, 2])
+        self.assertEqual(k[0].zeit.utcoffset(), timedelta(0))
+
+    def test_termine(self):
+        roh = [{"title": "CPI", "country": "USD", "date": "2026-12-01T08:30:00-05:00", "impact": "High"},
+               {"title": "X", "country": "EUR", "date": "2026-12-01T08:30:00-05:00", "impact": "High"}]
+        jetzt = datetime(2026, 12, 1, 13, 0, tzinfo=timezone.utc)
+        t = daten.lese_termine(roh, jetzt)
+        self.assertEqual(len(t), 1)
+        self.assertIn("CPI", bot.news_text(t, jetzt))
+        self.assertIn("nicht handeln", bot.news_text(t, jetzt + timedelta(minutes=50)))
+        self.assertIn("Keine", bot.news_text(t, jetzt - timedelta(hours=3)))
+        self.assertIsNone(daten.lese_termine(roh, jetzt + timedelta(days=5)))
+        self.assertIn("selbst prüfen", bot.news_text(None, jetzt))
+
+
+class Bot(unittest.TestCase):
+    def lauf(self, jetzt, state, k=None):
+        gesendet = []
+        with mock.patch.object(bot, "kerzen", side_effect=lambda s, i, n: h4_reihe() if i == "4h" else self.lang(k)), \
+             mock.patch.object(bot, "us_termine", return_value=[]), \
+             mock.patch.object(bot, "sende", gesendet.append), \
+             mock.patch("builtins.print"):
+            bot.lauf(False, state, jetzt)
+        return gesendet
+
+    def lang(self, k):
+        k = k or beispiel()
+        davor = [Kerze(T0 - i * M15, 100, 101, 99, 100) for i in range(100, 0, -1)]
+        return [x for x in davor + k]
+
+    def test_setup_dann_einstieg_nur_einmal(self):
+        state = {"gemeldet": {}}
+        a = self.lauf(T0 + 33 * M15 + timedelta(minutes=2), state)
+        self.assertEqual(len(a), 1)
+        self.assertIn("Noch nicht einsteigen", a[0])
+        self.assertEqual(self.lauf(T0 + 33 * M15 + timedelta(minutes=5), state), [])
+        b = self.lauf(T0 + 35 * M15 + timedelta(minutes=2), state)
+        self.assertEqual(len(b), 1)
+        self.assertIn("Einstieg: <b>103.50", b[0])
+        self.assertNotIn("Verpasst", b[0])
+        self.assertEqual(self.lauf(T0 + 35 * M15 + timedelta(minutes=9), state), [])
+
+    def test_verpasst_und_zu_alt(self):
+        k = beispiel() + [Kerze(T0 + 35 * M15, 103, 104, 90, 95)]
+        t = self.lauf(T0 + 36 * M15, {"gemeldet": {}}, k)
+        self.assertIn("Verpasst: SL", t[0])
+        self.assertEqual(self.lauf(T0 + 35 * M15 + timedelta(minutes=91), {"gemeldet": {}}), [])
+
+    def test_konto_warnung(self):
+        z, = analysiere(beispiel(), h4_reihe())
+        with mock.patch.dict(os.environ, {"KONTO_USD": "100"}):
+            self.assertIn("zu gross", bot.risiko_text(z))
+        with mock.patch.dict(os.environ, {"KONTO_USD": ""}):
+            self.assertNotIn("%", bot.risiko_text(z))
+
+    def test_backtest_bericht(self):
+        k = beispiel() + [Kerze(T0 + 35 * M15, 103, 999, 103, 120)]
+        self.assertIn("| **Alle** | 1 | 100% |", backtest.bericht(k, analysiere(k, h4_reihe()), 0.3))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,27 @@
+name: Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      monate:
+        description: "Wie viele Monate zurück"
+        default: "12"
+      spread:
+        description: "Spread in USD"
+        default: "0.30"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Backtest rechnen
+        env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+          MONATE: ${{ inputs.monate }}
+          SPREAD: ${{ inputs.spread }}
+        run: python3 backtest.py --monate "$MONATE" --spread "$SPREAD"

@@ -1,0 +1,101 @@
+//@version=5
+// Gleiche Regeln wie strategie.py. Auf den 15-Minuten-Chart von XAUUSD legen.
+indicator("FVG Checkliste", overlay = true, max_boxes_count = 200, max_labels_count = 200)
+
+sweepNoetig = input.bool(true, "Sweep nötig")
+rueckblick  = input.int(20, "Sweep: Extrem der letzten X Kerzen", minval = 2)
+fenster     = input.int(12, "Sweep: höchstens X Kerzen vor der FVG", minval = 1)
+impulsAtr   = input.float(1.5, "Impulskerze mindestens (ATR)", step = 0.1)
+fvgAtr      = input.float(0.3, "FVG mindestens (ATR)", step = 0.1)
+maxAlter    = input.int(60, "Zone gültig für X Kerzen", minval = 1)
+slPuffer    = input.float(0.1, "SL-Puffer (ATR)", step = 0.05)
+zielR       = input.float(2.0, "TP in R", step = 0.5)
+
+type Zone
+    bool  long
+    int   start
+    float unten
+    float oben
+    box   kasten
+
+// Nur die letzte fertige H4-Kerze ([1] + lookahead_on), damit nichts nachträglich springt.
+h4Trend() =>
+    s = ta.ema(close, 50)
+    l = ta.ema(close, 200)
+    close > s and s > l ? 1 : close < s and s < l ? -1 : 0
+
+trendRoh = request.security(syminfo.tickerid, "240", h4Trend()[1], lookahead = barmerge.lookahead_on)
+trend    = nz(trendRoh)
+
+atrWert = ta.atr(14)
+basis   = atrWert[2]
+altesTief = ta.lowest(low, rueckblick)[1]
+altesHoch = ta.highest(high, rueckblick)[1]
+seitSweepLong  = ta.barssince(low < altesTief and close > altesTief)
+seitSweepShort = ta.barssince(high > altesHoch and close < altesHoch)
+// Wert der Vorkerze: der Sweep muss vor der dritten FVG-Kerze liegen
+sweepLongVorher  = seitSweepLong[1]
+sweepShortVorher = seitSweepShort[1]
+sweepLong  = not na(sweepLongVorher) and sweepLongVorher < fenster
+sweepShort = not na(sweepShortVorher) and sweepShortVorher < fenster
+
+impulsGross = high[1] - low[1] >= impulsAtr * basis
+fvgLong  = low - high[2] > 0 and low - high[2] >= fvgAtr * basis
+fvgShort = low[2] - high > 0 and low[2] - high >= fvgAtr * basis
+setupLong  = trend == 1 and impulsGross and close[1] > open[1] and fvgLong and (sweepLong or not sweepNoetig)
+setupShort = trend == -1 and impulsGross and close[1] < open[1] and fvgShort and (sweepShort or not sweepNoetig)
+
+var array<Zone> zonen = array.new<Zone>()
+bool neuesSetup   = false
+bool neuerEinstieg = false
+
+preis(float p) => str.tostring(p, format.mintick)
+
+if barstate.isconfirmed
+    // 1. Bestehende Zonen prüfen
+    if array.size(zonen) > 0
+        for i = array.size(zonen) - 1 to 0
+            z = array.get(zonen, i)
+            mitte = (z.unten + z.oben) / 2
+            abgelaufen = bar_index - z.start > maxAlter
+            ungueltig  = z.long ? close < z.unten : close > z.oben
+            treffer = z.long ? trend == 1 and low <= mitte and close > mitte and close > open : trend == -1 and high >= mitte and close < mitte and close < open
+            box.set_right(z.kasten, bar_index)
+            if abgelaufen or ungueltig
+                box.set_bgcolor(z.kasten, color.new(color.gray, 90))
+                box.set_border_color(z.kasten, color.new(color.gray, 60))
+                array.remove(zonen, i)
+            else if treffer
+                sl = z.long ? math.min(z.unten, low) - slPuffer * atrWert : math.max(z.oben, high) + slPuffer * atrWert
+                tp = close + zielR * (close - sl)
+                txt = (z.long ? "LONG " : "SHORT ") + preis(close) + "\nSL " + preis(sl) + "\nTP " + preis(tp)
+                label.new(bar_index, z.long ? low : high, txt, style = z.long ? label.style_label_up : label.style_label_down, color = z.long ? color.green : color.red, textcolor = color.white)
+                alert("Einstieg " + txt + "\nNachrichten und Spread prüfen", alert.freq_once_per_bar_close)
+                neuerEinstieg := true
+                array.remove(zonen, i)
+
+    // 2. Neue Zone suchen
+    if setupLong or setupShort
+        unten = setupLong ? high[2] : high
+        oben  = setupLong ? low : low[2]
+        bool doppelt = false
+        for z in zonen
+            if z.long == setupLong and z.unten < oben and unten < z.oben
+                doppelt := true
+        if not doppelt
+            farbe = setupLong ? color.green : color.red
+            kasten = box.new(bar_index - 2, oben, bar_index, unten, border_color = farbe, bgcolor = color.new(farbe, 80))
+            array.push(zonen, Zone.new(setupLong, bar_index, unten, oben, kasten))
+            label.new(bar_index, setupLong ? high : low, setupLong ? "Setup Long" : "Setup Short", style = setupLong ? label.style_label_down : label.style_label_up, color = color.new(farbe, 40), textcolor = color.white, size = size.small)
+            alert((setupLong ? "Setup Long" : "Setup Short") + ": Zone " + preis(unten) + " bis " + preis(oben) + ". Noch nicht einsteigen.", alert.freq_once_per_bar_close)
+            neuesSetup := true
+
+alertcondition(neuesSetup, "Setup gebildet", "Gold: Setup gebildet, noch nicht einsteigen")
+alertcondition(neuerEinstieg, "Einstieg", "Gold: Einstieg laut Checkliste, Nachrichten prüfen")
+
+// Hinweis oben rechts
+var table info = table.new(position.top_right, 1, 1)
+if barstate.islast
+    falsch = timeframe.period != "15"
+    txt = falsch ? "Bitte auf 15 Minuten stellen" : trend == 1 ? "H4: nur Long" : trend == -1 ? "H4: nur Short" : "H4: nichts tun"
+    table.cell(info, 0, 0, txt, text_color = color.white, bgcolor = falsch ? color.orange : trend == 1 ? color.green : trend == -1 ? color.red : color.gray)
