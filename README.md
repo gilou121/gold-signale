@@ -41,8 +41,11 @@ Gleiche Regeln für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigen
 Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bis 22 Uhr Zürich).
 Er warnt, wenn mehrere Signale dieselbe Dollar-Wette sind.
 
-**Im Backtest über 4 Jahre war er im Minus.** Darum startet er nicht automatisch.
-Von Hand: Actions → Forex-Scan → Run workflow.
+**Im Backtest über 4 Jahre war er im Minus.** Seine Signale sind nur fürs Demokonto.
+
+- **Wecker:** Der Job „Forex-Scan“ auf cron-job.org startet ihn Montag bis Freitag alle 15 Minuten.
+- **Anhalten:** Actions → Forex-Scan → ⋯ → Disable workflow
+- **Testnachricht:** Actions → Forex-Scan → Run workflow
 
 ## Einstellungen
 
