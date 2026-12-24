@@ -6,9 +6,11 @@ on:
       monate:
         description: "Wie viele Monate zurück"
         default: "12"
-      spread:
-        description: "Spread in USD"
-        default: "0.30"
+      bot:
+        description: "Welcher Bot"
+        type: choice
+        options: [gold, forex]
+        default: gold
 
 permissions:
   contents: read
@@ -23,5 +25,5 @@ jobs:
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           MONATE: ${{ inputs.monate }}
-          SPREAD: ${{ inputs.spread }}
-        run: python3 backtest.py --monate "$MONATE" --spread "$SPREAD"
+          BOT: ${{ inputs.bot }}
+        run: python3 backtest.py --bot "$BOT" --monate "$MONATE"

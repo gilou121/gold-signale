@@ -1,4 +1,4 @@
-"""Holt Kurse (Twelve Data) und US-Termine (Forex-Factory-Kalender). Nur Lesezugriff."""
+"""Holt Kurse (Twelve Data) und wichtige Termine (Forex-Factory-Kalender). Nur Lesezugriff."""
 import json
 import os
 import time
@@ -6,11 +6,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import List, Optional
 
-from strategie import M15, Kerze, markt_offen
+from strategie import H4, M15, Kerze, markt_offen
 
+CACHE = Path(__file__).with_name(".cache")
 KALENDER = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+
+PRO_MINUTE = 7  # Gratis-Plan erlaubt 8 Abfragen pro Minute
+_abfragen: List[float] = []
 
 
 class DatenFehler(Exception):
@@ -37,6 +43,15 @@ def _json(url: str, kopf: dict, versuche: int = 3):
     raise DatenFehler(f"Server nicht erreichbar ({grund})")
 
 
+def _bremse() -> None:
+    """Wartet, falls in der letzten Minute schon zu viele Abfragen liefen."""
+    jetzt = time.monotonic()
+    _abfragen[:] = [t for t in _abfragen if jetzt - t < 61]
+    if len(_abfragen) >= PRO_MINUTE:
+        time.sleep(61 - (jetzt - _abfragen[0]))
+    _abfragen.append(time.monotonic())
+
+
 def kerzen(symbol: str, intervall: str, anzahl: int,
            bis: Optional[datetime] = None) -> List[Kerze]:
     """Älteste Kerze zuerst, Zeiten in UTC. Die letzte kann noch unfertig sein."""
@@ -49,6 +64,7 @@ def kerzen(symbol: str, intervall: str, anzahl: int,
     url = "https://api.twelvedata.com/time_series?" + urllib.parse.urlencode(p)
     kopf = {"Authorization": "apikey " + schluessel}  # nicht in die URL: die landet in Logs
     for versuch in range(3):
+        _bremse()
         d = _json(url, kopf)
         if d.get("code") != 429 or versuch == 2:
             break
@@ -67,17 +83,38 @@ def lese_kerzen(werte: list) -> List[Kerze]:
     return [aus[t] for t in sorted(aus)]
 
 
-def nur_handelszeit(k: List[Kerze], viertelstunden: int = 1) -> List[Kerze]:
+def h4_kerzen(symbol: str, jetzt: datetime, merken: bool) -> List[Kerze]:
+    """1000 H4-Kerzen. Mit merken wird erst neu geladen, wenn eine H4-Kerze fertig wurde."""
+    datei = CACHE / (symbol.replace("/", "") + "_h4.json")
+    if merken:
+        try:
+            k = lese_kerzen(json.loads(datei.read_text()))
+            # Die letzte Kerze lief beim Laden noch. Ist sie jetzt fertig, fehlt ihr Schluss.
+            if k and k[-1].zeit <= jetzt < k[-1].zeit + H4:
+                return k
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    k = kerzen(symbol, "4h", 1000)
+    if merken:
+        CACHE.mkdir(exist_ok=True)
+        datei.write_text(json.dumps([
+            {"datetime": f"{x.zeit:%Y-%m-%d %H:%M:%S}", "open": x.o, "high": x.h,
+             "low": x.l, "close": x.c} for x in k]))
+    return k
+
+
+def nur_handelszeit(k: List[Kerze], viertelstunden: int = 1,
+                    pause: bool = True) -> List[Kerze]:
     """Twelve Data liefert auch Wochenendkerzen, die es beim Broker nicht gibt.
 
     Eine Kerze bleibt, wenn der Markt in mindestens einer ihrer Viertelstunden offen war.
     """
-    return [x for x in k if any(markt_offen(x.zeit + n * M15)
+    return [x for x in k if any(markt_offen(x.zeit + n * M15, pause)
                                 for n in range(viertelstunden))]
 
 
-def us_termine(jetzt: datetime) -> Optional[list]:
-    """Wichtige US-Termine der Woche als (Zeit, Titel). None = Kalender unbrauchbar."""
+def termine(jetzt: datetime) -> Optional[list]:
+    """Wichtige Termine der Woche als (Zeit, Währung, Titel). None = Kalender unbrauchbar."""
     try:
         return lese_termine(_json(KALENDER, {}, versuche=2), jetzt)
     except (DatenFehler, KeyError, TypeError, ValueError):
@@ -90,5 +127,4 @@ def lese_termine(roh: list, jetzt: datetime) -> Optional[list]:
     if not alle or not (min(t for t, _ in alle) - timedelta(days=2) <= jetzt
                         <= max(t for t, _ in alle) + timedelta(days=2)):
         return None
-    return sorted((t, e["title"]) for t, e in alle
-                  if e["country"] == "USD" and e["impact"] == "High")
+    return sorted((t, e["country"], e["title"]) for t, e in alle if e["impact"] == "High")

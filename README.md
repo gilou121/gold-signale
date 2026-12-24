@@ -35,6 +35,15 @@ Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
 - **Bot anhalten:** Actions → Gold-Scan → ⋯ → Disable workflow
 - **Wecker:** Der Job „Gold-Scan“ auf cron-job.org startet den Bot alle 15 Minuten. Läuft der GitHub-Schlüssel „Wecker“ ab, dort im Job unter Headers einen neuen eintragen.
 
+## Zweiter Bot: Währungen (Testbetrieb)
+
+Gleiche Regeln für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigenem Spread,
+Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bis 22 Uhr Zürich).
+Er warnt, wenn mehrere Signale dieselbe Dollar-Wette sind.
+
+**Im Backtest über 4 Jahre war er im Minus.** Darum startet er nicht automatisch.
+Von Hand: Actions → Forex-Scan → Run workflow.
+
 ## Einstellungen
 
 Settings → Secrets and variables → Actions
@@ -45,7 +54,7 @@ Settings → Secrets and variables → Actions
 | Secret | `TELEGRAM_TOKEN` | Token von BotFather |
 | Secret | `TELEGRAM_CHAT_ID` | deine Chat-ID |
 | Secret, freiwillig | `KONTO_USD` | Kontogrösse, dann steht das Risiko in % in der Meldung |
-| Variable, freiwillig | `REQUIRE_SWEEP` | `true` = nur Setups mit Liquidity Sweep |
+| Secret, freiwillig | `TELEGRAM_TOKEN_FOREX` | eigener Telegram-Bot für die Währungen |
 
 Schlüssel gehören nur dorthin, nie in eine Datei: Dieses Repository ist öffentlich.
 
@@ -60,4 +69,4 @@ Am einfachsten im Browser am Computer. Der Indikator erscheint danach auch in de
 
 ## Dateien
 
-`strategie.py` Regeln · `daten.py` Kurse und Kalender · `signal_bot.py` Meldungen · `protokoll.py` Erfolgskontrolle · `backtest.py` Auswertung · `tests/` Prüfungen
+`strategie.py` Regeln · `maerkte.py` Märkte · `daten.py` Kurse und Kalender · `signal_bot.py` Meldungen · `protokoll.py` Erfolgskontrolle · `backtest.py` Auswertung · `tests/` Prüfungen

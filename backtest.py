@@ -1,15 +1,17 @@
 """Lässt die Checkliste über alte Kurse laufen und zählt, was herausgekommen wäre.
 
-  python3 backtest.py --monate 12 --spread 0.30
+  python3 backtest.py --monate 12
+  python3 backtest.py --bot forex --monate 6
 """
 import argparse
 import os
 import sys
-import time
 from datetime import timedelta
 from math import sqrt
 
 from daten import DatenFehler, kerzen, nur_handelszeit
+from maerkte import BOTS
+from signal_bot import in_stunden
 from strategie import H4, M15, Regeln, analysiere, jetzt_utc
 
 
@@ -22,7 +24,6 @@ def lade(symbol, intervall, ab):
         if not neu or teil[0].zeit <= ab or len(teil) < 4000:
             return [alle[t] for t in sorted(alle) if t >= ab]
         bis = teil[0].zeit
-        time.sleep(8)  # Gratis-Limit: 8 Abfragen pro Minute
 
 
 def bereich(r):
@@ -59,60 +60,71 @@ def urteil(r):
     return "nicht von Zufall zu unterscheiden"
 
 
-def bericht(m15, setups, spread) -> str:
-    fertig = [z for z in setups if z.status == "fertig"]
-    kopf = [f"# Backtest {m15[0].zeit:%d.%m.%Y} bis {m15[-1].zeit:%d.%m.%Y}", "",
-            f"Setups: {len(setups)}, davon ausgeführt und beendet: {len(fertig)}", ""]
+def bericht(titel, setups) -> str:
+    """setups: Liste (Markt, Setup), beliebig gemischt"""
+    setups = sorted(setups, key=lambda t: t[1].zeit)
+    fertig = [(m, z) for m, z in setups if z.status == "fertig"]
+    aus = [f"# {titel}", "",
+           f"Setups: {len(setups)}, davon ausgeführt und beendet: {len(fertig)}", ""]
     if not fertig:
-        return "\n".join(kopf + ["Keine abgeschlossenen Trades."])
+        return "\n".join(aus + ["Keine abgeschlossenen Trades."])
     teile = {"Je 1/3 bei TP1, TP2, TP3 (nach TP1 SL auf Einstand)": "r_geteilt",
              "Alles bei TP2 (geht mit 0.01 Lot)": "r_tp2"}
-    aus = kopf
-    for titel, feld in teile.items():
-        netto = [(z, getattr(z, feld) - spread / z.risiko) for z in fertig]
-        r = [x for _, x in netto]
+    for name, feld in teile.items():
+        netto = [(m, z, getattr(z, feld) - m.spread / z.risiko) for m, z in fertig]
+        r = [x for _, _, x in netto]
         _, lo, hi = bereich(r)
-        aus += [f"## {titel}", "", "| | Trades | im Plus | Schnitt pro Trade | Summe |",
+        aus += [f"## {name}", "", "| | Trades | im Plus | Schnitt pro Trade | Summe |",
                 "|---|---|---|---|---|", zeile("**Alle**", r)]
-        aus += [zeile(s, [x for z, x in netto if z.seite == s]) for s in ("BUY", "SELL")]
-        aus += [zeile(str(j), [x for z, x in netto if z.zeit.year == j])
-                for j in sorted({z.zeit.year for z in fertig})]
+        aus += [zeile(s, [x for _, z, x in netto if z.seite == s]) for s in ("BUY", "SELL")]
+        maerkte = list(dict.fromkeys(m.broker for m, _, _ in netto))
+        if len(maerkte) > 1:
+            aus += [zeile(n, [x for m, _, x in netto if m.broker == n]) for n in maerkte]
+        aus += [zeile(str(j), [x for _, z, x in netto if z.zeit.year == j])
+                for j in sorted({z.zeit.year for _, z in fertig})]
         aus += ["", f"- **Urteil: {urteil(r)}**",
                 f"- Schnitt pro Trade, 95-%-Bereich: {lo:+.2f} R bis {hi:+.2f} R",
                 f"- Grösster Rückgang: {rueckgang(r):.1f} R", ""]
-    risiken = sorted(z.risiko for z in fertig)
-    return "\n".join(aus + [
-        f"Mittlerer SL-Abstand: {risiken[len(risiken) // 2]:.2f} USD "
-        "(= Risiko in USD bei 0.01 Lot). "
-        f"Gerechnet mit {spread:.2f} USD Spread, ohne Kommission, Swap und Slippage. "
-        "US-Nachrichten sind nicht herausgefiltert. "
-        "1 R = der Betrag, den du pro Trade riskierst."])
+    for m in dict.fromkeys(m for m, _ in fertig):
+        q = sorted(z.risiko for n, z in fertig if n == m)
+        a = q[len(q) // 2]
+        kurs = fertig[-1][1].einstieg if len(q) == len(fertig) else next(
+            z.einstieg for n, z in reversed(fertig) if n == m)
+        aus.append(f"- {m.broker}: mittlerer SL-Abstand {m.abstand(a)} = "
+                   f"{m.usd(a, kurs):.2f} USD bei 0.01 Lot, Spread {m.spread:g}")
+    return "\n".join(aus + ["", "Ohne Swap und Slippage. Nachrichten sind nicht "
+                            "herausgefiltert. 1 R = der Betrag, den du pro Trade riskierst."])
 
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--bot", choices=sorted(BOTS), default="gold")
     p.add_argument("--monate", type=int, default=12)
-    p.add_argument("--spread", type=float, default=0.30)
-    p.add_argument("--mit-sweep", action="store_true")
     o = p.parse_args()
-    jetzt = jetzt_utc()
+    art, jetzt = BOTS[o.bot], jetzt_utc()
     ab = jetzt - timedelta(days=30.5 * o.monate)
-    symbol = os.environ.get("SYMBOL") or "XAU/USD"
+    alle = []
     try:
-        # H4 braucht Vorlauf für die EMA200
-        h4 = nur_handelszeit(lade(symbol, "4h", ab - timedelta(days=130)), 16)
-        m15 = nur_handelszeit(lade(symbol, "15min", ab))
+        for m in art.maerkte:
+            # H4 braucht Vorlauf für die EMA200
+            h4 = nur_handelszeit(lade(m.symbol, "4h", ab - timedelta(days=130)), 16, m.pause)
+            m15 = nur_handelszeit(lade(m.symbol, "15min", ab), 1, m.pause)
+            alle += rechne(m, art, m15, h4, jetzt)
     except DatenFehler as e:
         print(f"FEHLER: {e}")
         return 1
-    m15 = [x for x in m15 if x.zeit + M15 <= jetzt]
-    h4 = [x for x in h4 if x.zeit + H4 <= jetzt]
-    text = bericht(m15, analysiere(m15, h4, Regeln(sweep_noetig=o.mit_sweep)), o.spread)
+    text = bericht(f"Backtest {art.name}, {ab:%d.%m.%Y} bis {jetzt:%d.%m.%Y}", alle)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
             f.write(text + "\n")
     return 0
+
+
+def rechne(m, art, m15, h4, jetzt):
+    m15 = [x for x in m15 if x.zeit + M15 <= jetzt]
+    h4 = [x for x in h4 if x.zeit + H4 <= jetzt]
+    return [(m, z) for z in analysiere(m15, h4, Regeln()) if in_stunden(z, art)]
 
 
 if __name__ == "__main__":

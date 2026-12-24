@@ -1,0 +1,69 @@
+name: Forex-Scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Testnachricht an Telegram schicken"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forex-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }}
+
+      # H4-Kerzen aufheben, damit das Tageslimit von Twelve Data reicht
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache
+          key: h4-forex-${{ github.run_id }}
+          restore-keys: h4-forex-
+
+      - name: Checkliste prüfen
+        env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+          # Eigener Telegram-Bot, falls eingerichtet, sonst derselbe wie bei Gold
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN_FOREX || secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KONTO_USD: ${{ secrets.KONTO_USD }}
+          TESTLAUF: ${{ inputs.test }}
+        run: |
+          if [ "$TESTLAUF" = "true" ]; then
+            python3 signal_bot.py --bot forex --test
+          else
+            python3 signal_bot.py --bot forex
+          fi
+
+      - uses: actions/cache/save@v4
+        if: always()
+        continue-on-error: true
+        with:
+          path: .cache
+          key: h4-forex-${{ github.run_id }}
+
+      - name: Gemeldete Signale merken
+        if: always()
+        run: |
+          git add state_forex.json protokoll_forex.json
+          git diff --cached --quiet && exit 0
+          git config user.name "forex-scan"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Status aktualisiert"
+          # Der andere Bot speichert evtl. gerade auch: dann noch einmal versuchen
+          for i in 1 2 3; do
+            git pull --rebase && git push && exit 0
+            sleep 5
+          done
+          exit 1

@@ -7,24 +7,32 @@ from datetime import datetime, timedelta
 from math import sqrt
 from pathlib import Path
 
+from maerkte import BOTS, GOLD, BotArt, Markt
 from strategie import M15, Regeln, Setup, verfolge
 
-DATEI = Path(__file__).with_name("protokoll.json")
-SPREAD = 0.30
-TEST_TREFFER, TEST_SCHNITT = 38, 0.10  # Backtest Dez. 2022 bis Dez. 2026, alles bei TP2
+MAERKTE = {m.symbol: m for art in BOTS.values() for m in art.maerkte}
 
 
-def lade() -> list:
+def datei(art: BotArt) -> Path:
+    return Path(__file__).with_name(f"protokoll{art.datei}.json")
+
+
+def lade(art: BotArt) -> list:
     # Eine kaputte Datei soll auffallen und nicht still überschrieben werden
-    return json.loads(DATEI.read_text()) if DATEI.exists() else []
+    d = datei(art)
+    return json.loads(d.read_text()) if d.exists() else []
 
 
-def speichere(eintraege: list) -> None:
-    DATEI.write_text(json.dumps(eintraege, indent=1, ensure_ascii=False) + "\n")
+def speichere(eintraege: list, art: BotArt) -> None:
+    datei(art).write_text(json.dumps(eintraege, indent=1, ensure_ascii=False) + "\n")
 
 
-def neuer_eintrag(z: Setup) -> dict:
-    return {"id": z.id, "seite": z.seite, "zeit": z.zeit.isoformat(),
+def markt(e: dict) -> Markt:
+    return MAERKTE[e.get("symbol", GOLD.symbol)]
+
+
+def neuer_eintrag(z: Setup, m: Markt) -> dict:
+    return {"id": z.id, "symbol": m.symbol, "seite": z.seite, "zeit": z.zeit.isoformat(),
             "unten": round(z.unten, 5), "oben": round(z.oben, 5), "sl": round(z.sl, 5),
             "checks": [name for name, ok in z.pruefungen if ok],
             "status": "wartet", "ziele": 0, "r_tp2": None, "r_geteilt": None,
@@ -40,11 +48,13 @@ def ist_offen(e: dict) -> bool:
     return e["status"] in ("wartet", "offen")
 
 
-def aktualisiere(eintraege: list, m15: list) -> None:
-    """Rechnet alle offenen Signale mit den fertigen Kerzen neu durch."""
+def aktualisiere(eintraege: list, m: Markt, m15: list) -> None:
+    """Rechnet alle offenen Signale dieses Marktes mit den fertigen Kerzen neu durch."""
     stelle = {x.zeit + M15: i for i, x in enumerate(m15)}
     for e in filter(ist_offen, eintraege):
         z = als_setup(e)
+        if markt(e) != m:
+            continue
         if z.zeit not in stelle:
             continue  # Startkerze nicht in den Daten: lieber nichts behaupten
         z.index = stelle[z.zeit]
@@ -53,24 +63,27 @@ def aktualisiere(eintraege: list, m15: list) -> None:
 
 
 def netto(e: dict) -> float:
-    return e["r_tp2"] - SPREAD / als_setup(e).risiko
+    return e["r_tp2"] - markt(e).spread / als_setup(e).risiko
 
 
 def ergebnis_text(e: dict) -> str:
-    z = als_setup(e)
+    z, m = als_setup(e), markt(e)
+    p = f".{m.stellen}f"
     if e["status"] == "abgelaufen":
-        return (f"⌛️ <b>{z.seite} Setup abgelaufen</b>\n"
-                f"Die Limit-Order bei {z.einstieg:.1f} wurde nicht erreicht. "
+        return (f"⌛️ <b>{m.broker} {z.seite} abgelaufen</b>\n"
+                f"Die Limit-Order bei {z.einstieg:{p}} wurde nicht erreicht. "
                 "Bitte in MetaTrader löschen.")
+    ziel = z.tp(2) if e["r_tp2"] > 0 else z.sl
+    usd = m.usd(abs(ziel - z.einstieg), ziel)
     if e["r_tp2"] > 0:
-        kopf = f"✅ <b>{z.seite} aufgegangen: TP2 erreicht</b>"
-        zeile = f"{z.tp(2):.1f} erreicht: <b>+{2 * z.risiko:.0f} USD</b> bei 0.01 Lot (+2 R)"
+        kopf = f"✅ <b>{m.broker} {z.seite} aufgegangen: TP2 erreicht</b>"
+        zeile = f"{ziel:{p}} erreicht: <b>+{usd:.2f} USD</b> bei 0.01 Lot (+2 R)"
     else:
-        kopf = f"❌ <b>{z.seite} nicht aufgegangen: SL erreicht</b>"
-        zeile = f"{z.sl:.1f} erreicht: <b>-{z.risiko:.0f} USD</b> bei 0.01 Lot (-1 R)"
+        kopf = f"❌ <b>{m.broker} {z.seite} nicht aufgegangen: SL erreicht</b>"
+        zeile = f"{ziel:{p}} erreicht: <b>-{usd:.2f} USD</b> bei 0.01 Lot (-1 R)"
         if e["ziele"]:
             zeile += f"\nTP{e['ziele']} war vorher erreicht."
-    return f"{kopf}\nEntry war {z.einstieg:.1f}\n{zeile}"
+    return f"{kopf}\nEntry war {z.einstieg:{p}}\n{zeile}"
 
 
 def zu_melden(eintraege: list):
@@ -88,7 +101,7 @@ def _zeile(titel: str, eintraege: list) -> str:
             f"Summe {sum(map(netto, fertig)):+.1f} R")
 
 
-def wochenbericht(eintraege: list, jetzt: datetime) -> str:
+def wochenbericht(eintraege: list, jetzt: datetime, art: BotArt) -> str:
     ab = (jetzt - timedelta(days=7)).isoformat()
     woche = [e for e in eintraege if e["zeit"] > ab]
     fertig = [netto(e) for e in eintraege if e["r_tp2"] is not None]
@@ -98,21 +111,25 @@ def wochenbericht(eintraege: list, jetzt: datetime) -> str:
     else:
         mittel = sum(fertig) / n
         fehler = 1.96 * sqrt(sum((x - mittel) ** 2 for x in fertig) / (n - 1) / n)
-        fazit = f"Schnitt {mittel:+.2f} R pro Trade (Backtest: {TEST_SCHNITT:+.2f} R). "
+        fazit = f"Schnitt {mittel:+.2f} R pro Trade (Backtest: {art.test_schnitt:+.2f} R). "
         if mittel + fehler < 0:
             fazit += "⛔️ Klar im Minus: nicht mehr nach den Signalen handeln."
         elif mittel - fehler > 0:
             fazit += "Bisher klar im Plus."
         else:
             fazit += "Das kann noch Zufall sein."
-    return (f"📊 <b>Wochenbilanz</b>\n\n"
+    teile = [("BUY", [e for e in eintraege if e["seite"] == "BUY"]),
+             ("SELL", [e for e in eintraege if e["seite"] == "SELL"])]
+    if len(art.maerkte) > 1:
+        teile += [(m.broker, [e for e in eintraege if markt(e) == m]) for m in art.maerkte]
+    gruppen = "\n".join(_zeile(*t) for t in teile)
+    return (f"📊 <b>Wochenbilanz {art.name}</b>\n\n"
             f"Neue Signale: {len(woche)}\n"
             f"Nicht ausgeführt: {sum(e['status'] == 'abgelaufen' for e in woche)}\n"
             f"Laufen noch: {sum(map(ist_offen, eintraege))}\n"
             f"{_zeile('Diese Woche', woche)}\n\n"
             f"<b>Seit Start</b>\n{_zeile('Alle', eintraege)}\n"
-            f"{_zeile('BUY', [e for e in eintraege if e['seite'] == 'BUY'])}\n"
-            f"{_zeile('SELL', [e for e in eintraege if e['seite'] == 'SELL'])}\n\n"
+            f"{gruppen}\n\n"
             f"{fazit}\n\n"
-            f"<i>Gerechnet: alles bei TP2, SL bleibt stehen, 0.30 USD Spread. "
-            f"Zum Vergleich: Im Backtest gingen {TEST_TREFFER} % auf.</i>")
+            f"<i>Gerechnet: alles bei TP2, SL bleibt stehen, mit Spread. "
+            f"Zum Vergleich: Im Backtest gingen {art.test_treffer} % auf.</i>")

@@ -12,8 +12,10 @@ import backtest
 import daten
 import protokoll
 import signal_bot as bot
+from maerkte import BOTS, GOLD
 from strategie import H4, M15, Kerze, Regeln, analysiere, markt_offen, trend_je_m15
 
+FX = {m.broker: m for m in BOTS["forex"].maerkte}
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
@@ -124,9 +126,27 @@ class Strategie(unittest.TestCase):
         self.assertFalse(markt_offen(u(2026, 12, 26, 12)))
         self.assertFalse(markt_offen(u(2026, 12, 27, 22, 30)))
         self.assertTrue(markt_offen(u(2026, 12, 27, 23, 5)))
+        self.assertTrue(markt_offen(u(2026, 12, 27, 22, 30), pause=False))   # Forex früher
+        self.assertTrue(markt_offen(u(2026, 12, 24, 22, 30), pause=False))
+        self.assertFalse(markt_offen(u(2026, 12, 25, 22, 30), pause=False))
 
 
 class Daten(unittest.TestCase):
+    def test_h4_zwischenspeicher(self):
+        import tempfile
+        jetzt = T0 + timedelta(hours=1)
+        k = h4_reihe()[-5:] + [Kerze(T0, 1, 2, 0, 1)]
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(daten, "CACHE", Path(d) / "c"), \
+             mock.patch.object(daten, "kerzen", return_value=k) as holen:
+            self.assertEqual(daten.h4_kerzen("EUR/USD", jetzt, True), k)
+            self.assertEqual(daten.h4_kerzen("EUR/USD", jetzt, True), k)
+            self.assertEqual(holen.call_count, 1)
+            daten.h4_kerzen("EUR/USD", T0 + H4, True)  # Kerze jetzt fertig: neu laden
+            self.assertEqual(holen.call_count, 2)
+            daten.h4_kerzen("XAU/USD", jetzt, False)
+            self.assertEqual(holen.call_count, 3)
+
     def test_wochenende_raus(self):
         fr = datetime(2026, 12, 18, 20, tzinfo=timezone.utc)  # Markt schliesst 22 Uhr UTC
         k = [Kerze(fr + i * H4, 1, 1, 1, 1) for i in range(14)]
@@ -146,23 +166,26 @@ class Daten(unittest.TestCase):
                {"title": "X", "country": "EUR", "date": "2026-12-01T08:30:00-05:00", "impact": "High"}]
         jetzt = datetime(2026, 12, 1, 13, 0, tzinfo=timezone.utc)
         t = daten.lese_termine(roh, jetzt)
-        self.assertEqual(len(t), 1)
-        self.assertIn("CPI", bot.news_text(t, jetzt))
-        self.assertIn("nicht handeln", bot.news_text(t, jetzt + timedelta(minutes=50)))
-        self.assertIn("Keine", bot.news_text(t, jetzt - timedelta(hours=3)))
+        self.assertEqual(len(t), 2)
+        self.assertIn("CPI", bot.news_text(t, jetzt, GOLD))
+        self.assertNotIn("EUR", bot.news_text(t, jetzt, GOLD))
+        self.assertIn("EUR: X", bot.news_text(t, jetzt, FX["EURUSD"]))
+        self.assertIn("nicht handeln", bot.news_text(t, jetzt + timedelta(minutes=50), GOLD))
+        self.assertIn("Keine", bot.news_text(t, jetzt - timedelta(hours=3), GOLD))
         self.assertIsNone(daten.lese_termine(roh, jetzt + timedelta(days=5)))
-        self.assertIn("selbst prüfen", bot.news_text(None, jetzt))
+        self.assertIn("selbst prüfen", bot.news_text(None, jetzt, GOLD))
 
 
 class Bot(unittest.TestCase):
-    def lauf(self, jetzt, state, k=None, buch=None):
+    def lauf(self, jetzt, state, k=None, buch=None, art="gold"):
         gesendet = []
-        with mock.patch.object(bot, "kerzen", side_effect=lambda s, i, n: h4_reihe() if i == "4h" else self.lang(k)), \
-             mock.patch.object(bot, "us_termine", return_value=[]), \
-             mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, n=1: k), \
+        with mock.patch.object(bot, "kerzen", side_effect=lambda s, i, n: self.lang(k)), \
+             mock.patch.object(bot, "h4_kerzen", side_effect=lambda *a: h4_reihe()), \
+             mock.patch.object(bot, "termine", return_value=[]), \
+             mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
              mock.patch.object(bot, "sende", gesendet.append), \
              mock.patch("builtins.print"):
-            bot.lauf(False, state, [] if buch is None else buch, jetzt)
+            bot.lauf(BOTS[art], False, state, [] if buch is None else buch, jetzt)
         return gesendet
 
     def lang(self, k):
@@ -175,6 +198,7 @@ class Bot(unittest.TestCase):
         a = self.lauf(T0 + 33 * M15 + timedelta(minutes=2), state)
         self.assertEqual(len(a), 1)
         self.assertIn("BUY Setup Alert", a[0])
+        self.assertNotIn("TESTBETRIEB", a[0])
         self.assertIn("Entry Zone: <b>100.5 - 102.5", a[0])
         self.assertIn("Limit-Order: <b>101.5", a[0])
         self.assertNotIn("Minuten alt", a[0])
@@ -208,11 +232,11 @@ class Bot(unittest.TestCase):
         self.assertTrue(bot.bericht_faellig(fr, {}))
         self.assertFalse(bot.bericht_faellig(fr, {"bericht": "2026-W51"}))
         self.assertFalse(bot.bericht_faellig(fr - timedelta(hours=1), {}))
-        self.assertIn("noch nichts", protokoll.wochenbericht([], fr))
-        e = protokoll.neuer_eintrag(analysiere(beispiel(), h4_reihe())[0])
+        self.assertIn("noch nichts", protokoll.wochenbericht([], fr, BOTS["gold"]))
+        e = protokoll.neuer_eintrag(analysiere(beispiel(), h4_reihe())[0], GOLD)
         e.update(zeit=fr.isoformat(), status="fertig", r_tp2=-1.0)
-        self.assertIn("0 von 1", protokoll.wochenbericht([e], fr))
-        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r_tp2=-1.0 - i / 99) for i in range(40)], fr))
+        self.assertIn("0 von 1", protokoll.wochenbericht([e], fr, BOTS["gold"]))
+        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r_tp2=-1.0 - i / 99) for i in range(40)], fr, BOTS["gold"]))
 
     def test_gueltig_ueber_wochenende(self):
         z, = analysiere(beispiel(), h4_reihe())
@@ -222,13 +246,58 @@ class Bot(unittest.TestCase):
     def test_konto_warnung(self):
         z, = analysiere(beispiel(), h4_reihe())
         with mock.patch.dict(os.environ, {"KONTO_USD": "100"}):
-            self.assertIn("zu gross", bot.risiko_text(z))
+            self.assertIn("zu gross", bot.risiko_text(z, GOLD))
         with mock.patch.dict(os.environ, {"KONTO_USD": ""}):
-            self.assertNotIn("%", bot.risiko_text(z))
+            self.assertNotIn("%", bot.risiko_text(z, GOLD))
+
+    def test_forex_alle_paare_getrennt(self):
+        # T0 ist Mitternacht UTC, das Setup entsteht um 8:15 UTC = 3:15 New York
+        state, buch = {"gemeldet": {}}, []
+        n = self.lauf(T0 + 33 * M15, state, beispiel()[:33], buch, "forex")
+        self.assertEqual(len(n), 6)
+        self.assertEqual({e["symbol"] for e in buch}, {m.symbol for m in FX.values()})
+        self.assertNotIn("Läuft schon", n[0])
+        self.assertTrue(all("TESTBETRIEB" in x for x in n))
+        self.assertNotIn("Läuft schon", n[1])               # USDJPY Buy: andere Dollar-Seite
+        self.assertIn("dieselbe Richtung: EURUSD BUY", n[2])  # GBPUSD Buy
+        self.assertEqual(self.lauf(T0 + 33 * M15, state, beispiel()[:33], buch, "forex"), [])
+        ende = beispiel(danach=[(103, 120, 102, 119)])
+        n = self.lauf(T0 + 36 * M15, state, ende, buch, "forex")
+        self.assertEqual(len(n), 6)
+        self.assertTrue(all("aufgegangen" in x for x in n))
+        self.assertIn("GBPUSD: 1 von 1", protokoll.wochenbericht(buch, T0, BOTS["forex"]))
+
+    def test_forex_nur_in_handelsstunden(self):
+        z, = analysiere(beispiel(), h4_reihe())
+        self.assertTrue(bot.in_stunden(z, BOTS["forex"]))
+        z.zeit = datetime(2026, 12, 1, 3, tzinfo=timezone.utc)
+        self.assertFalse(bot.in_stunden(z, BOTS["forex"]))
+        self.assertTrue(bot.in_stunden(z, BOTS["gold"]))
+
+    def test_ein_ausfall_stoppt_nicht_alle(self):
+        def holen(s, i, n):
+            if s == "EUR/USD":
+                raise daten.DatenFehler("weg")
+            return self.lang(beispiel()[:33])
+        raus = []
+        with mock.patch.object(bot, "kerzen", side_effect=holen), \
+             mock.patch.object(bot, "h4_kerzen", side_effect=lambda *a: h4_reihe()), \
+             mock.patch.object(bot, "termine", return_value=[]), \
+             mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
+             mock.patch.object(bot, "sende", raus.append), mock.patch("builtins.print"):
+            with self.assertRaisesRegex(daten.DatenFehler, "EURUSD: weg"):
+                bot.lauf(BOTS["forex"], False, {"gemeldet": {}}, [], T0 + 33 * M15)
+        self.assertEqual(len(raus), 5)
+
+    def test_pips_und_dollar(self):
+        self.assertAlmostEqual(FX["EURUSD"].usd(0.0020, 1.1), 2)          # 20 Pips
+        self.assertAlmostEqual(FX["USDJPY"].usd(0.20, 160), 1.25)
+        self.assertEqual(FX["USDJPY"].abstand(0.20), "20 Pips")
+        self.assertEqual(GOLD.usd(12, 3600), 12)
 
     def test_backtest_bericht(self):
         k = beispiel(danach=[(103, 120, 102, 119)])
-        self.assertIn("| **Alle** | 1 | 100% |", backtest.bericht(k, analysiere(k, h4_reihe()), 0.3))
+        self.assertIn("| **Alle** | 1 | 100% |", backtest.bericht("T", [(GOLD, z) for z in analysiere(k, h4_reihe())]))
 
 
 if __name__ == "__main__":

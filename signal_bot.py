@@ -1,10 +1,12 @@
-"""Prüft XAU/USD gegen die Checkliste und meldet Treffer per Telegram.
+"""Prüft Gold oder Währungspaare gegen die Regeln und meldet Treffer per Telegram.
 
 Der Bot meldet nur. Er kann keine Orders aufgeben.
 
-  python3 signal_bot.py          normaler Lauf
-  python3 signal_bot.py --test   schickt zusätzlich eine Testnachricht
+  python3 signal_bot.py                 Gold
+  python3 signal_bot.py --bot forex     Währungspaare
+  python3 signal_bot.py --test          schickt zusätzlich eine Testnachricht
 """
+import argparse
 import html
 import json
 import os
@@ -16,17 +18,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import protokoll
-from daten import DatenFehler, kerzen, nur_handelszeit, us_termine
-from strategie import (H4, M15, Regeln, Setup, analysiere, h4_trend, jetzt_utc,
-                       markt_offen)
+from daten import DatenFehler, h4_kerzen, kerzen, nur_handelszeit, termine
+from maerkte import BOTS, BotArt, Markt
+from strategie import (H4, M15, NEW_YORK, Regeln, Setup, analysiere, h4_trend,
+                       jetzt_utc, markt_offen)
 
 ZUERICH = ZoneInfo("Europe/Zurich")
-STATE = Path(__file__).with_name("state.json")
 NICHT_MEHR_MELDEN = timedelta(minutes=90)  # ältere Ereignisse nicht nachreichen
 VERSPAETET = timedelta(minutes=20)
 NEWS_VORHER = timedelta(minutes=60)
 NEWS_NACHHER = timedelta(minutes=30)
-USD_PRO_PUNKT = 1.0   # Gold, 0.01 Lot = 1 Unze: 1 USD Kursbewegung = 1 USD
 RISIKO_WARNUNG = 2.0  # Prozent des Kontos
 
 
@@ -54,20 +55,24 @@ def sende(text: str) -> None:
     raise DatenFehler(f"Telegram: {grund}")
 
 
-def lade_state() -> dict:
+def state_datei(art: BotArt) -> Path:
+    return Path(__file__).with_name(f"state{art.datei}.json")
+
+
+def lade_state(art: BotArt) -> dict:
     try:
-        s = json.loads(STATE.read_text())
+        s = json.loads(state_datei(art).read_text())
         return s if isinstance(s.get("gemeldet"), dict) else {"gemeldet": {}}
     except (OSError, ValueError, AttributeError):
         return {"gemeldet": {}}
 
 
-def speichere_state(s: dict, jetzt: datetime) -> None:
+def speichere_state(s: dict, jetzt: datetime, art: BotArt) -> None:
     grenze = (jetzt - timedelta(days=7)).isoformat()
     s["gemeldet"] = {k: v for k, v in s["gemeldet"].items() if v > grenze}
     # Ändert sich jede Woche, damit GitHub den Zeitplan nicht wegen Inaktivität abschaltet.
     s["woche"] = f"{jetzt:%G-W%V}"
-    STATE.write_text(json.dumps(s, indent=2, sort_keys=True) + "\n")
+    state_datei(art).write_text(json.dumps(s, indent=2, sort_keys=True) + "\n")
 
 
 # ---------- Texte ----------
@@ -76,97 +81,114 @@ def uhr(t: datetime) -> str:
     return t.astimezone(ZUERICH).strftime("%d.%m. %H:%M")
 
 
-def news_text(termine, jetzt: datetime) -> str:
-    if termine is None:
+def news_text(alle, jetzt: datetime, m: Markt) -> str:
+    if alle is None:
         return "⚠️ Nachrichtenkalender nicht erreichbar. Bitte selbst prüfen."
-    nah = [(t, n) for t, n in termine if jetzt - NEWS_NACHHER <= t <= jetzt + NEWS_VORHER]
+    nah = [(t, w, n) for t, w, n in alle if w in m.waehrungen
+           and jetzt - NEWS_NACHHER <= t <= jetzt + NEWS_VORHER]
     if not nah:
-        return "🗞 Keine wichtigen US-Nachrichten in den nächsten 60 Minuten."
-    zeilen = [f"• {uhr(t)} {html.escape(n)}" for t, n in nah]
-    return "⛔️ <b>US-NACHRICHTEN: laut deiner Regel nicht handeln</b>\n" + "\n".join(zeilen)
+        return (f"🗞 Keine wichtigen Nachrichten ({'/'.join(m.waehrungen)}) "
+                "in den nächsten 60 Minuten.")
+    zeilen = [f"• {uhr(t)} {w}: {html.escape(n)}" for t, w, n in nah]
+    return "⛔️ <b>WICHTIGE NACHRICHTEN: laut deiner Regel nicht handeln</b>\n" + "\n".join(zeilen)
 
 
-def risiko_text(z: Setup) -> str:
-    usd = z.risiko * USD_PRO_PUNKT
-    text = f"💰 Risiko bei 0.01 Lot: {usd:.0f} USD"
+def risiko_text(z: Setup, m: Markt) -> str:
+    usd = m.usd(z.risiko, z.sl)
+    text = f"💰 Risiko bei 0.01 Lot: {usd:.2f} USD, SL-Abstand {m.abstand(z.risiko)}"
     try:
         konto = float(umgebung("KONTO_USD", "0").replace(",", "."))
     except ValueError:
         konto = 0
     if konto > 0:
         prozent = usd / konto * 100
-        text += f" ({prozent:.1f} % vom Konto)"
+        text += f"\n📐 Das sind {prozent:.1f} % vom Konto"
         if prozent > RISIKO_WARNUNG:
             text += f"\n⚠️ Über {RISIKO_WARNUNG:.0f} % Risiko, für dein Konto zu gross"
     return text
 
 
-def gueltig_bis(z: Setup) -> datetime:
+def gueltig_bis(z: Setup, pause: bool = True) -> datetime:
     """Zählt nur Kerzen, in denen gehandelt wird (Tagespause und Wochenende nicht)."""
     t, rest = z.zeit, Regeln().max_alter
     while rest:
-        rest -= markt_offen(t)
+        rest -= markt_offen(t, pause)
         t += M15
     return t
 
 
-def setup_text(z: Setup, kurs: float, jetzt: datetime, news: str, offen: int) -> str:
+def setup_text(z: Setup, m: Markt, kurs: float, jetzt: datetime, news: str,
+               gleich: list, hinweis: str = "") -> str:
+    """gleich: laufende Signale, die in dieselbe Richtung wetten"""
+    p = f".{m.stellen}f"
     kauf = z.seite == "BUY"
     alter = int((jetzt - z.zeit).total_seconds() // 60)
-    bis = gueltig_bis(z)
+    bis = gueltig_bis(z, m.pause)
     ja = sum(ok for _, ok in z.pruefungen)
     pruefung = "\n".join(f"{'✅' if ok else '➖'} {name}" for name, ok in z.pruefungen)
     warnung = ""
     if alter > VERSPAETET.total_seconds() / 60:
         warnung += f"⚠️ Meldung ist {alter} Minuten alt, Chart prüfen\n"
-    if offen:
-        warnung += "⚠️ Ein früheres Signal läuft noch, das Risiko addiert sich\n"
+    if gleich:
+        warnung += (f"⚠️ Läuft schon in dieselbe Richtung: {', '.join(gleich)}. "
+                    "Das Risiko addiert sich\n")
     return (f"🚨 <b>{z.seite} Setup Alert</b> {'🟢' if kauf else '🔴'}\n\n"
-            f"{'📈' if kauf else '📉'} Pair: <b>XAUUSD</b>\n\n"
-            f"Entry Zone: <b>{z.unten:.1f} - {z.oben:.1f}</b>\n"
-            f"Limit-Order: <b>{z.einstieg:.1f}</b>\n\n"
-            f"🛑 Stop Loss (SL): <b>{z.sl:.1f}</b>\n\n"
+            f"{'📈' if kauf else '📉'} Pair: <b>{m.broker}</b>\n\n"
+            f"Entry Zone: <b>{z.unten:{p}} - {z.oben:{p}}</b>\n"
+            f"Limit-Order: <b>{z.einstieg:{p}}</b>\n\n"
+            f"🛑 Stop Loss (SL): <b>{z.sl:{p}}</b>\n\n"
             f"✅ Take Profit Targets\n"
-            f"TP1: <b>{z.tp(1):.1f}</b>\n"
-            f"TP2: <b>{z.tp(2):.1f}</b>\n"
-            f"TP3: <b>{z.tp(3):.1f}</b> oder offen\n\n"
-            f"Kurs jetzt: {kurs:.1f}\n"
+            f"TP1: <b>{z.tp(1):{p}}</b>\n"
+            f"TP2: <b>{z.tp(2):{p}}</b>\n"
+            f"TP3: <b>{z.tp(3):{p}}</b> oder offen\n\n"
+            f"Kurs jetzt: {kurs:{p}}\n"
             f"Gültig bis etwa {uhr(bis)}\n"
-            f"{risiko_text(z)}\n\n"
+            f"{risiko_text(z, m)}\n\n"
             f"🔎 <b>Strategie-Check: {ja} von {len(z.pruefungen)}</b>\n{pruefung}\n\n"
-            f"{news}\n{warnung}\n"
+            f"{news}\n{warnung}" + (f"{hinweis}\n" if hinweis else "") + "\n"
             f"⚠️ Trade smart and stay disciplined.")
 
 
-def test_text(m15, h4, setups, jetzt: datetime) -> str:
-    trend = {1: "aufwärts (nur Long)", -1: "abwärts (nur Short)", 0: "unklar (nichts tun)"}
-    fertig = [x for x in h4 if x.zeit + H4 <= jetzt]
-    aktiv = [z for z in setups if z.status == "wartet"]
-    termine = us_termine(jetzt)
-    kommend = [(t, n) for t, n in termine or [] if t > jetzt]
-    if termine is None:
+def test_text(art: BotArt, zeilen: list, wartend: int, jetzt: datetime) -> str:
+    alle = termine(jetzt)
+    waehrungen = {w for m in art.maerkte for w in m.waehrungen}
+    kommend = [x for x in alle or [] if x[0] > jetzt and x[1] in waehrungen]
+    if alle is None:
         naechster = "Kalender gerade nicht erreichbar"
     elif kommend:
-        naechster = f"{uhr(kommend[0][0])} {html.escape(kommend[0][1])}"
+        naechster = f"{uhr(kommend[0][0])} {kommend[0][1]}: {html.escape(kommend[0][2])}"
     else:
         naechster = "diese Woche keiner mehr"
-    return (f"✅ <b>Bot läuft</b>\n\n"
-            f"Gold: {m15[-1].c:.2f} (Kerze von {uhr(m15[-1].zeit)})\n"
-            f"H4-Trend: {trend[h4_trend(fertig, Regeln())[-1]]}\n"
-            f"Markt: {'offen' if markt_offen(jetzt) else 'geschlossen'}\n"
-            f"Wartende Setups: {len(aktiv)}\n"
-            f"Nächster wichtiger US-Termin: {naechster}")
+    offen = any(markt_offen(jetzt, m.pause) for m in art.maerkte)
+    return (f"✅ <b>{art.name}-Bot läuft</b>\n\n" + "\n".join(zeilen) +
+            f"\n\nMarkt: {'offen' if offen else 'geschlossen'}\n"
+            f"Wartende Setups: {wartend}\n"
+            f"Nächster wichtiger Termin: {naechster}")
 
 
 # ---------- Ablauf ----------
 
-def neue_setups(setups, jetzt: datetime, state: dict):
+def schluessel(z: Setup, m: Markt) -> str:
+    return f"setup-{m.broker}-{z.id}"
+
+
+def in_stunden(z: Setup, art: BotArt) -> bool:
+    return art.stunden_ny[0] <= z.zeit.astimezone(NEW_YORK).hour < art.stunden_ny[1]
+
+
+def neue_setups(setups, m: Markt, art: BotArt, jetzt: datetime, state: dict):
     """Frische Setups, die noch nicht gemeldet und nicht schon vorbei sind."""
     for z in setups:
         vorbei = z.status in ("fertig", "abgelaufen") or z.ziele > 0 or z.r_geteilt is not None
-        if (f"setup-{z.id}" not in state["gemeldet"] and not vorbei
+        if (schluessel(z, m) not in state["gemeldet"] and not vorbei and in_stunden(z, art)
                 and jetzt - z.zeit <= NICHT_MEHR_MELDEN):
             yield z
+
+
+def gleiche_richtung(z: Setup, m: Markt, buch: list) -> list:
+    """Alle Märkte hier hängen am Dollar: Mehrere Signale sind oft dieselbe Wette."""
+    return [f"{protokoll.markt(e).broker} {e['seite']}" for e in buch if protokoll.ist_offen(e)
+            and protokoll.markt(e).dollar(e["seite"]) == m.dollar(z.seite)]
 
 
 def bericht_faellig(jetzt: datetime, state: dict) -> bool:
@@ -175,72 +197,97 @@ def bericht_faellig(jetzt: datetime, state: dict) -> bool:
             and state.get("bericht") != f"{jetzt:%G-W%V}")
 
 
-def lauf(test: bool, state: dict, buch: list, jetzt: datetime) -> None:
-    if not markt_offen(jetzt) and not test:
-        print("Markt geschlossen, nichts zu tun.")
-        return
-    symbol = umgebung("SYMBOL", "XAU/USD")
-    regeln = Regeln(sweep_noetig=umgebung("REQUIRE_SWEEP", "false").lower() == "true")
+def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime):
+    """Ein Markt: Ergebnisse melden, neue Setups melden. Gibt (Statuszeile, wartend) zurück."""
+    regeln = Regeln()
     # Läuft ein altes Signal noch, weiter zurück laden (kostet gleich viel)
     alt = (jetzt - timedelta(days=8)).isoformat()
-    lange = any(protokoll.ist_offen(e) and e["zeit"] < alt for e in buch)
-    m15 = nur_handelszeit(kerzen(symbol, "15min", 5000 if lange else 1000))
-    h4 = nur_handelszeit(kerzen(symbol, "4h", 1000), 16)
+    lange = any(protokoll.ist_offen(e) and protokoll.markt(e) == m and e["zeit"] < alt
+                for e in buch)
+    m15 = nur_handelszeit(kerzen(m.symbol, "15min", 5000 if lange else 1000), 1, m.pause)
+    h4 = nur_handelszeit(h4_kerzen(m.symbol, jetzt, art.h4_merken), 16, m.pause)
     if len(m15) < 100 or len(h4) <= regeln.ema_vorlauf:
         raise DatenFehler(f"Zu wenig Kursdaten (M15: {len(m15)}, H4: {len(h4)})")
     fertig = [x for x in m15 if x.zeit + M15 <= jetzt]
     setups = analysiere(fertig, h4, regeln)
-    print(f"Letzte Kerze {m15[-1].zeit:%d.%m. %H:%M} UTC, Kurs {m15[-1].c:.2f}, "
-          f"wartende Setups: {sum(z.status == 'wartet' for z in setups)}")
+    kurs = m15[-1].c
+    wartend = sum(z.status == "wartet" and in_stunden(z, art) for z in setups)
+    print(f"{m.broker}: letzte Kerze {m15[-1].zeit:%d.%m. %H:%M} UTC, "
+          f"Kurs {kurs:.{m.stellen}f}, wartende Setups: {wartend}")
+    if jetzt - m15[-1].zeit > timedelta(minutes=60):
+        print(f"{m.broker}: Kursdaten über 60 Minuten alt (Feiertag oder Störung).")
 
-    if test:
-        sende(test_text(m15, h4, setups, jetzt))
-        print("Testnachricht gesendet.")
-    elif jetzt - m15[-1].zeit > timedelta(minutes=60):
-        print("Kursdaten sind über 60 Minuten alt (Feiertag oder Störung).")
-
-    protokoll.aktualisiere(buch, fertig)
+    protokoll.aktualisiere(buch, m, fertig)
     for e in protokoll.zu_melden(buch):
         sende(protokoll.ergebnis_text(e))
         e["gemeldet"] = True
-        print(f"Ergebnis gesendet: {e['id']}")
+        print(f"Ergebnis gesendet: {protokoll.markt(e).broker} {e['id']}")
 
-    neu = list(neue_setups(setups, jetzt, state))
+    neu = list(neue_setups(setups, m, art, jetzt, state))
     if neu:
-        news = news_text(us_termine(jetzt), jetzt)
+        news = news_text(termine(jetzt), jetzt, m)
         for z in neu:
-            sende(setup_text(z, m15[-1].c, jetzt, news, sum(map(protokoll.ist_offen, buch))))
-            state["gemeldet"][f"setup-{z.id}"] = jetzt.isoformat()
-            buch.append(protokoll.neuer_eintrag(z))
-            print(f"Gesendet: {z.id}")
+            sende(setup_text(z, m, kurs, jetzt, news, gleiche_richtung(z, m, buch),
+                             art.hinweis))
+            state["gemeldet"][schluessel(z, m)] = jetzt.isoformat()
+            buch.append(protokoll.neuer_eintrag(z, m))
+            print(f"Gesendet: {m.broker} {z.id}")
 
+    trend = {1: "aufwärts, nur Buy", -1: "abwärts, nur Sell", 0: "unklar, nichts tun"}
+    letzter = h4_trend([x for x in h4 if x.zeit + H4 <= jetzt], regeln)[-1]
+    return f"{m.broker}: {kurs:.{m.stellen}f} (H4 {trend[letzter]})", wartend
+
+
+def lauf(art: BotArt, test: bool, state: dict, buch: list, jetzt: datetime) -> None:
+    offen = [m for m in art.maerkte if test or markt_offen(jetzt, m.pause)]
+    if not offen:
+        print("Markt geschlossen, nichts zu tun.")
+        return
+    zeilen, wartend, fehler = [], 0, []
+    for m in offen:
+        try:
+            zeile, n = pruefe_markt(m, art, state, buch, jetzt)
+            zeilen.append(zeile)
+            wartend += n
+        except DatenFehler as e:  # ein Markt darf die anderen nicht aufhalten
+            fehler.append(f"{m.broker}: {e}")
+            zeilen.append(f"{m.broker}: ⚠️ keine Daten")
+    if test:
+        sende(test_text(art, zeilen, wartend, jetzt))
+        print("Testnachricht gesendet.")
     if bericht_faellig(jetzt, state):
-        sende(protokoll.wochenbericht(buch, jetzt))
+        sende(protokoll.wochenbericht(buch, jetzt, art))
         state["bericht"] = f"{jetzt:%G-W%V}"
         print("Wochenbilanz gesendet.")
+    if fehler:
+        raise DatenFehler("\n".join(fehler))
     state.pop("stoerung", None)
 
 
 def main() -> int:
-    jetzt, state, buch = jetzt_utc(), lade_state(), protokoll.lade()
-    test = "--test" in sys.argv
+    p = argparse.ArgumentParser()
+    p.add_argument("--bot", choices=sorted(BOTS), default="gold")
+    p.add_argument("--test", action="store_true")
+    o = p.parse_args()
+    art, jetzt = BOTS[o.bot], jetzt_utc()
+    state, buch = lade_state(art), protokoll.lade(art)
     try:
-        lauf(test, state, buch, jetzt)
+        lauf(art, o.test, state, buch, jetzt)
         return 0
     except DatenFehler as e:
         print(f"FEHLER: {e}")
         # Höchstens alle 6 Stunden melden, sonst kommt bei Störungen alle 15 Min. etwas.
         if state.get("stoerung", "") < (jetzt - timedelta(hours=6)).isoformat():
             try:
-                sende(f"🛠 <b>Bot-Störung</b>\n{html.escape(str(e))}\n"
-                      "Bis das behoben ist, kommen keine Signale.")
+                sende(f"🛠 <b>Störung {art.name}-Bot</b>\n{html.escape(str(e))}\n"
+                      "Bis das behoben ist, können Signale fehlen.")
                 state["stoerung"] = jetzt.isoformat()
             except DatenFehler as f:
                 print(f"FEHLER: {f}")
         return 1
     finally:
-        speichere_state(state, jetzt)
-        protokoll.speichere(buch)
+        speichere_state(state, jetzt, art)
+        protokoll.speichere(buch, art)
 
 
 if __name__ == "__main__":

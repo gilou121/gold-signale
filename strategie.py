@@ -76,16 +76,18 @@ class Setup:
         return f"{self.seite}-{self.zeit:%Y%m%dT%H%M}"
 
 
-def markt_offen(t: datetime) -> bool:
-    """Gold handelt So 18:00 bis Fr 17:00 New York, täglich 17-18 Uhr Pause."""
+def markt_offen(t: datetime, pause: bool = True) -> bool:
+    """So 17:00 bis Fr 17:00 New York. Gold hat zusätzlich täglich 17-18 Uhr Pause."""
     ny = t.astimezone(NEW_YORK)
     tag, stunde = ny.weekday(), ny.hour
-    if stunde == 17 or tag == 5:
+    if pause and stunde == 17:
+        return False
+    if tag == 5:
         return False
     if tag == 4:
         return stunde < 17
     if tag == 6:
-        return stunde >= 18
+        return stunde >= 17
     return True
 
 
