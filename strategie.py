@@ -5,7 +5,7 @@ ist also dasselbe, was der Bot meldet.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 M15 = timedelta(minutes=15)
@@ -19,14 +19,16 @@ class Regeln:
     ema_schnell: int = 50
     ema_langsam: int = 200
     ema_vorlauf: int = 400       # so viele H4-Kerzen, bis die EMA200 verlässlich ist
-    sweep_rueckblick: int = 20   # das Extrem dieser Kerzen muss geholt werden
-    sweep_fenster: int = 12      # der Sweep darf so viele Kerzen vor der FVG liegen
-    sweep_noetig: bool = True
     impuls_atr: float = 1.5      # Mindestlänge der Impulskerze (Hoch bis Tief)
     fvg_atr: float = 0.3         # Mindesthöhe der Lücke
-    max_alter: int = 60          # Zone verfällt nach so vielen Kerzen
-    sl_puffer_atr: float = 0.1   # Abstand des SL hinter Zone und Docht
-    ziel_r: float = 2.0          # TP = 2 x Risiko
+    bruch_kerzen: int = 20       # Schluss muss über/unter dem Extrem dieser Kerzen liegen
+    bruch_noetig: bool = True
+    sweep_rueckblick: int = 20
+    sweep_fenster: int = 12
+    sweep_noetig: bool = False   # im Test über 4 Jahre ohne Nutzen, darum nur Info
+    sl_kerzen: int = 13          # SL hinter dem Extrem dieser Kerzen
+    sl_puffer_atr: float = 0.1
+    max_alter: int = 60          # Order verfällt nach so vielen Kerzen (15 Stunden)
 
 
 @dataclass(frozen=True)
@@ -39,30 +41,35 @@ class Kerze:
 
 
 @dataclass
-class Zone:
-    seite: str       # "LONG" oder "SHORT"
-    index: int       # dritte Kerze der FVG
-    zeit: datetime   # Schluss dieser Kerze
-    unten: float
+class Setup:
+    seite: str            # "BUY" oder "SELL"
+    index: int            # dritte Kerze der FVG
+    zeit: datetime        # Schluss dieser Kerze
+    unten: float          # Entry-Zone
     oben: float
-    impuls_x: float  # Impulskerze in ATR
-    luecke_x: float  # Lücke in ATR
-    sweep_preis: Optional[float]
-    sweep_zeit: Optional[datetime]
-    status: str = "aktiv"  # aktiv, einstieg, ungueltig, abgelaufen
-    einstieg_index: Optional[int] = None
-    einstieg_zeit: Optional[datetime] = None
-    einstieg: float = 0.0
-    sl: float = 0.0
-    tp: float = 0.0
+    sl: float
+    pruefungen: List[Tuple[str, bool]]
+    status: str = "wartet"  # wartet, offen, fertig, abgelaufen
+    ende_wartend: Optional[int] = None  # Kerze, in der gefüllt wurde oder die Order verfiel
+    ende_zeit: Optional[datetime] = None
+    ziele: int = 0                      # wie viele TPs erreicht wurden
+    r_geteilt: Optional[float] = None   # je 1/3 bei TP1-3, nach TP1 SL auf Einstand
+    r_tp2: Optional[float] = None       # alles bei TP2, SL bleibt stehen
 
     @property
-    def mitte(self) -> float:
+    def richtung(self) -> int:
+        return 1 if self.seite == "BUY" else -1
+
+    @property
+    def einstieg(self) -> float:
         return (self.unten + self.oben) / 2
 
     @property
     def risiko(self) -> float:
         return abs(self.einstieg - self.sl)
+
+    def tp(self, n: int) -> float:
+        return self.einstieg + self.richtung * n * self.risiko
 
     @property
     def id(self) -> str:
@@ -127,90 +134,142 @@ def trend_je_m15(m15: List[Kerze], h4: List[Kerze], r: Regeln) -> List[int]:
     return aus
 
 
-def finde_sweep(k: List[Kerze], i: int, long: bool, r: Regeln):
-    """Jüngster Sweep vor Kerze i als (Preis des geholten Extrems, Index)."""
-    for s in range(i - 1, i - 1 - r.sweep_fenster, -1):
-        if s < r.sweep_rueckblick:
-            break
+def wilder(werte: List[float], laenge: int) -> List[float]:
+    aus = []
+    for w in werte:
+        aus.append(w if not aus else aus[-1] + (w - aus[-1]) / laenge)
+    return aus
+
+
+def rsi_adx(k: List[Kerze]):
+    auf, ab, plus, minus = [0.0], [0.0], [0.0], [0.0]
+    for v, x in zip(k, k[1:]):
+        auf.append(max(x.c - v.c, 0))
+        ab.append(max(v.c - x.c, 0))
+        hoch, tief = x.h - v.h, v.l - x.l
+        plus.append(hoch if hoch > tief and hoch > 0 else 0)
+        minus.append(tief if tief > hoch and tief > 0 else 0)
+    rsi = [100 * a / (a + b) if a + b else 50
+           for a, b in zip(wilder(auf, 14), wilder(ab, 14))]
+    adx = wilder([100 * abs(p - m) / (p + m) if p + m else 0
+                  for p, m in zip(wilder(plus, 14), wilder(minus, 14))], 14)
+    return rsi, adx
+
+
+def hat_sweep(k: List[Kerze], i: int, kauf: bool, r: Regeln) -> bool:
+    """Docht holt ein altes Extrem, der Schluss liegt wieder zurück."""
+    for s in range(max(i - r.sweep_fenster, r.sweep_rueckblick), i):
         vorher = k[s - r.sweep_rueckblick:s]
-        if long:
-            marke = min(x.l for x in vorher)
-            if k[s].l < marke < k[s].c:
-                return marke, s
-        else:
-            marke = max(x.h for x in vorher)
-            if k[s].h > marke > k[s].c:
-                return marke, s
-    return None
+        if kauf and k[s].l < min(x.l for x in vorher) < k[s].c:
+            return True
+        if not kauf and k[s].h > max(x.h for x in vorher) > k[s].c:
+            return True
+    return False
 
 
-def neue_zone(k, a, trend, i, r) -> Optional[Zone]:
-    if i < 3 or not trend[i] or a[i - 2] is None:
-        return None
-    long = trend[i] > 0
-    basis = a[i - 2]  # ATR vor dem Impuls, sonst macht er sich selbst kleiner
-    if basis <= 0:
-        return None
-    imp = k[i - 1]
-    unten, oben = (k[i - 2].h, k[i].l) if long else (k[i].h, k[i - 2].l)
-    if oben - unten < r.fvg_atr * basis or oben <= unten:
-        return None
-    if imp.h - imp.l < r.impuls_atr * basis:
-        return None
-    if (imp.c <= imp.o) if long else (imp.c >= imp.o):
-        return None
-    sweep = finde_sweep(k, i, long, r)
-    if r.sweep_noetig and sweep is None:
-        return None
-    return Zone("LONG" if long else "SHORT", i, k[i].zeit + M15, unten, oben,
-                (imp.h - imp.l) / basis, (oben - unten) / basis,
-                sweep[0] if sweep else None, k[sweep[1]].zeit if sweep else None)
+class Analyse:
+    def __init__(self, m15: List[Kerze], h4: List[Kerze], r: Regeln):
+        self.k, self.r = m15, r
+        schluss = [x.c for x in m15]
+        self.atr = atr(m15, r.atr_laenge)
+        self.trend = trend_je_m15(m15, h4, r)
+        self.e9, self.e21, self.e50, self.e200 = (ema(schluss, n) for n in (9, 21, 50, 200))
+        self.rsi, self.adx = rsi_adx(m15)
+
+    def neues_setup(self, i: int) -> Optional[Setup]:
+        k, r = self.k, self.r
+        if i < r.bruch_kerzen + 2 or not self.trend[i] or self.atr[i - 2] is None:
+            return None
+        kauf = self.trend[i] > 0
+        basis = self.atr[i - 2]  # ATR vor dem Impuls, sonst macht er sich selbst kleiner
+        imp = k[i - 1]
+        unten, oben = (k[i - 2].h, k[i].l) if kauf else (k[i].h, k[i - 2].l)
+        if oben <= unten or oben - unten < r.fvg_atr * basis:
+            return None
+        if imp.h - imp.l < r.impuls_atr * basis:
+            return None
+        if (imp.c <= imp.o) if kauf else (imp.c >= imp.o):
+            return None
+        davor = k[i - 2 - r.bruch_kerzen:i - 2]
+        bruch = (k[i].c > max(x.h for x in davor)) if kauf else (k[i].c < min(x.l for x in davor))
+        sweep = hat_sweep(k, i, kauf, r)
+        if (r.bruch_noetig and not bruch) or (r.sweep_noetig and not sweep):
+            return None
+        nah = k[max(0, i - r.sl_kerzen + 1):i + 1]
+        puffer = r.sl_puffer_atr * self.atr[i]
+        sl = min(x.l for x in nah) - puffer if kauf else max(x.h for x in nah) + puffer
+        s = 1 if kauf else -1
+        tag = k[max(0, i - 96):i + 1]
+        tagesmitte = (max(x.h for x in tag) + min(x.l for x in tag)) / 2
+        kraft = self.rsi[i] if kauf else 100 - self.rsi[i]
+        return Setup("BUY" if kauf else "SELL", i, k[i].zeit + M15, unten, oben, sl, [
+            ("H4-Trend", True),
+            ("Impuls + FVG", True),
+            ("Strukturbruch", bruch),
+            ("Liquidity Sweep", sweep),
+            ("M15-Trend EMA50/200", (self.e50[i] - self.e200[i]) * s > 0),
+            ("EMA 9/21", (self.e9[i] - self.e21[i]) * s > 0),
+            ("RSI", 50 <= kraft <= 70),
+            ("Trendstärke ADX", self.adx[i] >= 20),
+            ("London/New York", 3 <= k[i].zeit.astimezone(NEW_YORK).hour < 16),
+            ("Discount" if kauf else "Premium",
+             ((unten + oben) / 2 - tagesmitte) * s < 0),
+        ])
 
 
-def pruefe_zone(z: Zone, x: Kerze, i: int, atr_wert: float, trend: int, r: Regeln):
-    """Verarbeitet eine abgeschlossene Kerze für eine aktive Zone."""
-    long = z.seite == "LONG"
-    if i - z.index > r.max_alter:
-        z.status = "abgelaufen"
-    elif (x.c < z.unten) if long else (x.c > z.oben):
-        z.status = "ungueltig"
-    elif trend == (1 if long else -1):
-        if long:
-            ja = x.l <= z.mitte < x.c and x.c > x.o
-        else:
-            ja = x.h >= z.mitte > x.c and x.c < x.o
-        if ja:
-            puffer = r.sl_puffer_atr * atr_wert
-            z.status, z.einstieg_index = "einstieg", i
-            z.einstieg_zeit, z.einstieg = x.zeit + M15, x.c
-            z.sl = min(z.unten, x.l) - puffer if long else max(z.oben, x.h) + puffer
-            z.tp = z.einstieg + r.ziel_r * (z.einstieg - z.sl)
+def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
+    """Spielt nach, was mit einer Limit-Order in der Zonenmitte passiert wäre.
+
+    Vorsichtig gerechnet: Trifft eine Kerze SL und TP, zählt SL. In der Kerze der
+    Füllung zählt ein SL, ein TP aber nicht.
+    """
+    kauf, s = z.seite == "BUY", z.richtung
+    letzte = z.index + max_alter
+    for j in range(z.index + 1, min(letzte + 1, len(k))):
+        if (k[j].l <= z.einstieg) if kauf else (k[j].h >= z.einstieg):
+            break
+    else:
+        if len(k) > letzte:
+            z.status, z.ende_wartend, z.ende_zeit = "abgelaufen", letzte, k[letzte].zeit + M15
+        return
+    z.status, z.ende_wartend = "offen", j
+    for n in range(j, len(k)):
+        x = k[n]
+        gegen, dafuer = (x.l, x.h) if kauf else (x.h, x.l)
+        sl_weg = (gegen - z.sl) * s <= 0
+        if z.r_geteilt is None:
+            stop = z.sl if z.ziele == 0 else z.einstieg
+            if (gegen - stop) * s <= 0:
+                z.r_geteilt = -1.0 if z.ziele == 0 else sum(range(1, z.ziele + 1)) / 3
+            elif n > j:
+                while z.ziele < 3 and (dafuer - z.tp(z.ziele + 1)) * s >= 0:
+                    z.ziele += 1
+                if z.ziele == 3:
+                    z.r_geteilt = 2.0
+        if z.r_tp2 is None:
+            if sl_weg:
+                z.r_tp2 = -1.0
+            elif n > j and (dafuer - z.tp(2)) * s >= 0:
+                z.r_tp2 = 2.0
+        if z.r_geteilt is not None and z.r_tp2 is not None:
+            z.status, z.ende_zeit = "fertig", x.zeit + M15
+            return
 
 
-def analysiere(m15: List[Kerze], h4: List[Kerze], r: Regeln = Regeln()) -> List[Zone]:
-    """Spielt alle Kerzen der Reihe nach durch. Erwartet nur fertige M15-Kerzen."""
-    a, trend = atr(m15, r.atr_laenge), trend_je_m15(m15, h4, r)
-    alle, aktiv = [], []
-    for i, x in enumerate(m15):
-        for z in aktiv:
-            pruefe_zone(z, x, i, a[i], trend[i], r)
-        aktiv = [z for z in aktiv if z.status == "aktiv"]
-        neu = neue_zone(m15, a, trend, i, r)
-        if neu and not any(z.seite == neu.seite and z.unten < neu.oben
-                           and neu.unten < z.oben for z in aktiv):
-            alle.append(neu)
-            aktiv.append(neu)
+def analysiere(m15: List[Kerze], h4: List[Kerze], r: Regeln = Regeln()) -> List[Setup]:
+    """Findet alle Setups. Erwartet nur fertige M15-Kerzen."""
+    a, alle = Analyse(m15, h4, r), []
+    for i in range(len(m15)):
+        neu = a.neues_setup(i)
+        if not neu:
+            continue
+        # Kein zweites Signal für dieselbe Zone, solange die erste Order noch wartet
+        if any(z.seite == neu.seite and z.unten < neu.oben and neu.unten < z.oben
+               and (z.ende_wartend is None or z.ende_wartend > i) for z in alle[-10:]):
+            continue
+        verfolge(neu, m15, r.max_alter)
+        alle.append(neu)
     return alle
-
-
-def ergebnis(z: Zone, danach: List[Kerze]) -> Optional[str]:
-    """'TP', 'SL' oder None (noch offen). Trifft eine Kerze beides, zählt SL."""
-    for x in danach:
-        if (x.l <= z.sl) if z.seite == "LONG" else (x.h >= z.sl):
-            return "SL"
-        if (x.h >= z.tp) if z.seite == "LONG" else (x.l <= z.tp):
-            return "TP"
-    return None
 
 
 def jetzt_utc() -> datetime:

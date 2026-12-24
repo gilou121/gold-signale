@@ -10,8 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import backtest
 import daten
 import signal_bot as bot
-from strategie import (H4, M15, Kerze, Regeln, analysiere, atr, ergebnis,
-                       markt_offen, trend_je_m15)
+from strategie import H4, M15, Kerze, Regeln, analysiere, markt_offen, trend_je_m15
 
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
@@ -26,47 +25,65 @@ def reihe(werte):
     return [Kerze(T0 + i * M15, *w) for i, w in enumerate(werte)]
 
 
-def beispiel(richtung=1):
-    """30 ruhige Kerzen, Sweep, Impuls, FVG, dann Rücklauf mit Ablehnung."""
+def beispiel(richtung=1, danach=()):
+    """30 ruhige Kerzen, Impuls mit Strukturbruch und FVG 100.5 bis 102.5, dann Rücklauf."""
     w = [(100, 101, 99, 100)] * 30
-    w += [(100, 100.5, 97, 100),    # 30 Sweep unter 99
-          (100, 105, 100, 105),     # 31 Impuls
-          (105, 107, 102.5, 106),   # 32 FVG 100.5 bis 102.5
-          (106, 106.5, 104, 104.5), # 33
-          (102, 104, 101, 103.5)]   # 34 Rücklauf unter 101.5, Schluss oben
+    w += [(100, 100.5, 98, 100),
+          (100, 105, 100, 105),
+          (105, 107, 102.5, 106),   # 32 Setup
+          (106, 106.5, 104, 104.5),
+          (104, 104, 101, 103)]     # 34 Order bei 101.5 gefüllt
+    w += list(danach)
     if richtung < 0:
         w = [(200 - o, 200 - l, 200 - h, 200 - c) for o, h, l, c in w]
     return reihe(w)
 
 
 class Strategie(unittest.TestCase):
-    def test_long_und_short(self):
-        for r, seite in ((1, "LONG"), (-1, "SHORT")):
+    def test_buy_und_sell(self):
+        for r, seite in ((1, "BUY"), (-1, "SELL")):
             z, = analysiere(beispiel(r), h4_reihe(r))
-            self.assertEqual((z.seite, z.status, z.index, z.einstieg_index),
-                             (seite, "einstieg", 32, 34))
+            self.assertEqual((z.seite, z.status, z.index, z.ende_wartend), (seite, "offen", 32, 34))
             self.assertAlmostEqual(z.oben - z.unten, 2)
-            self.assertAlmostEqual(abs(z.tp - z.einstieg), 2 * z.risiko)
-            self.assertGreater((z.einstieg - z.sl) * r, 0)
+            self.assertAlmostEqual(z.einstieg, 101.5 if r > 0 else 98.5)
+            self.assertLess((z.sl - 100) * r, -2)  # hinter dem Extrem der letzten Kerzen
+            for n in (1, 2, 3):
+                self.assertAlmostEqual((z.tp(n) - z.einstieg) * r, n * z.risiko)
+
+    def test_ausgaenge(self):
+        # Risiko knapp 4: TP1 um 105.3, TP2 um 109.1, TP3 um 112.9
+        faelle = [([(103, 103, 90, 95)], -1, -1),
+                  ([(103, 106, 102, 105), (105, 105, 101, 102), (102, 102, 90, 95)], 1 / 3, -1),
+                  ([(103, 110, 102, 109), (105, 105, 101, 102)], 1, 2),
+                  ([(103, 120, 102, 119)], 2, 2),
+                  ([(103, 120, 90, 119)], -1, -1)]  # SL und TP in einer Kerze: SL
+        for danach, geteilt, tp2 in faelle:
+            for r in (1, -1):
+                z, = analysiere(beispiel(r, danach), h4_reihe(r))
+                self.assertEqual(z.status, "fertig")
+                self.assertAlmostEqual(z.r_geteilt, geteilt)
+                self.assertAlmostEqual(z.r_tp2, tp2)
 
     def test_falscher_trend(self):
         self.assertEqual(analysiere(beispiel(), h4_reihe(-1)), [])
 
-    def test_ohne_sweep(self):
+    def test_ohne_strukturbruch(self):
         k = beispiel()
-        k[30] = Kerze(k[30].zeit, 100, 100.5, 99.5, 100)
+        k[15] = Kerze(k[15].zeit, 100, 110, 99, 100)
         self.assertEqual(analysiere(k, h4_reihe()), [])
-        self.assertEqual(len(analysiere(k, h4_reihe(), Regeln(sweep_noetig=False))), 1)
+        self.assertEqual(len(analysiere(k, h4_reihe(), Regeln(bruch_noetig=False))), 1)
 
-    def test_schluss_durch_zone(self):
+    def test_sweep(self):
         k = beispiel()
-        k[34] = Kerze(k[34].zeit, 102, 104, 99, 100)
-        self.assertEqual(analysiere(k, h4_reihe())[0].status, "ungueltig")
+        self.assertTrue(dict(analysiere(k, h4_reihe())[0].pruefungen)["Liquidity Sweep"])
+        k[30] = Kerze(k[30].zeit, 100, 100.5, 99.5, 100)
+        self.assertFalse(dict(analysiere(k, h4_reihe())[0].pruefungen)["Liquidity Sweep"])
+        self.assertEqual(analysiere(k, h4_reihe(), Regeln(sweep_noetig=True)), [])
 
     def test_ablauf(self):
-        k = beispiel()[:33] + [Kerze(T0 + i * M15, 106, 107, 105, 106) for i in range(33, 93)]
-        self.assertEqual(analysiere(k, h4_reihe())[0].status, "aktiv")
-        k.append(Kerze(T0 + 93 * M15, 106, 107, 105, 106))
+        k = beispiel()[:33] + [Kerze(T0 + i * M15, 106, 107, 105, 106) for i in range(33, 92)]
+        self.assertEqual(analysiere(k, h4_reihe())[0].status, "wartet")
+        k.append(Kerze(T0 + 92 * M15, 106, 107, 105, 106))
         self.assertEqual(analysiere(k, h4_reihe())[0].status, "abgelaufen")
 
     def test_h4_nur_fertige_kerzen(self):
@@ -87,21 +104,15 @@ class Strategie(unittest.TestCase):
             p = c
         h4 = h4_reihe()
         ganz = analysiere(k, h4)
-        self.assertGreater(sum(z.status == "einstieg" for z in ganz), 10)
+        self.assertGreater(sum(z.status == "fertig" for z in ganz), 10)
         for n in range(200, 3000, 137):
-            soll = [(z.id, z.einstieg_zeit if (z.einstieg_index or n) < n else None)
-                    for z in ganz if z.index < n]
-            ist = [(z.id, z.einstieg_zeit) for z in analysiere(k[:n], h4)]
-            self.assertEqual(ist, soll)
+            bild = lambda z: (z.id, z.einstieg, z.sl, z.pruefungen)
+            self.assertEqual([bild(z) for z in analysiere(k[:n], h4)],
+                             [bild(z) for z in ganz if z.index < n])
         # Der Bot sieht nur die letzten 1000 Kerzen: gleiche Zonen am Ende
         kurz = {z.id for z in analysiere(k[-1000:], h4) if z.index > 700}
         lang = {z.id for z in ganz if z.index > 2700}
         self.assertEqual(kurz, lang)
-
-    def test_sl_vor_tp(self):
-        z, = analysiere(beispiel(), h4_reihe())
-        self.assertEqual(ergebnis(z, [Kerze(T0, 103, 999, 1, 103)]), "SL")
-        self.assertIsNone(ergebnis(z, []))
 
     def test_handelszeit(self):
         u = lambda *a: datetime(*a, tzinfo=timezone.utc)
@@ -157,23 +168,36 @@ class Bot(unittest.TestCase):
         davor = [Kerze(T0 - i * M15, 100, 101, 99, 100) for i in range(100, 0, -1)]
         return [x for x in davor + k]
 
-    def test_setup_dann_einstieg_nur_einmal(self):
+    def test_setup_nur_einmal(self):
         state = {"gemeldet": {}}
         a = self.lauf(T0 + 33 * M15 + timedelta(minutes=2), state)
         self.assertEqual(len(a), 1)
-        self.assertIn("Noch nicht einsteigen", a[0])
-        self.assertEqual(self.lauf(T0 + 33 * M15 + timedelta(minutes=5), state), [])
-        b = self.lauf(T0 + 35 * M15 + timedelta(minutes=2), state)
-        self.assertEqual(len(b), 1)
-        self.assertIn("Einstieg: <b>103.50", b[0])
-        self.assertNotIn("Verpasst", b[0])
-        self.assertEqual(self.lauf(T0 + 35 * M15 + timedelta(minutes=9), state), [])
+        self.assertIn("BUY Setup Alert", a[0])
+        self.assertIn("Entry Zone: <b>100.5 - 102.5", a[0])
+        self.assertIn("Limit-Order: <b>101.5", a[0])
+        self.assertNotIn("Minuten alt", a[0])
+        self.assertEqual(self.lauf(T0 + 34 * M15, state), [])
+        spaet = self.lauf(T0 + 35 * M15, {"gemeldet": {}})
+        self.assertIn("30 Minuten alt", spaet[0])
 
-    def test_verpasst_und_zu_alt(self):
-        k = beispiel() + [Kerze(T0 + 35 * M15, 103, 104, 90, 95)]
-        t = self.lauf(T0 + 36 * M15, {"gemeldet": {}}, k)
-        self.assertIn("Verpasst: SL", t[0])
-        self.assertEqual(self.lauf(T0 + 35 * M15 + timedelta(minutes=91), {"gemeldet": {}}), [])
+    def test_vorbei_oder_zu_alt(self):
+        k = beispiel(danach=[(103, 103, 90, 95)])
+        self.assertEqual(self.lauf(T0 + 36 * M15, {"gemeldet": {}}, k), [])
+        self.assertEqual(self.lauf(T0 + 33 * M15 + timedelta(minutes=91), {"gemeldet": {}}), [])
+
+    def test_ablauf_nur_wenn_gemeldet(self):
+        k = beispiel()[:33] + [Kerze(T0 + i * M15, 106, 107, 105, 106) for i in range(33, 93)]
+        jetzt, state = T0 + 93 * M15, {"gemeldet": {}}
+        self.assertEqual(self.lauf(jetzt, state, k), [])
+        z, = analysiere(k, h4_reihe())
+        state["gemeldet"]["setup-" + z.id] = z.zeit.isoformat()
+        self.assertIn("löschen", self.lauf(jetzt, state, k)[0])
+        self.assertEqual(self.lauf(jetzt, state, k), [])
+
+    def test_gueltig_ueber_wochenende(self):
+        z, = analysiere(beispiel(), h4_reihe())
+        z.zeit = datetime(2026, 12, 18, 21, tzinfo=timezone.utc)  # Fr, 1 Stunde vor Schluss
+        self.assertEqual(bot.gueltig_bis(z), datetime(2026, 12, 21, 13, tzinfo=timezone.utc))
 
     def test_konto_warnung(self):
         z, = analysiere(beispiel(), h4_reihe())
@@ -183,7 +207,7 @@ class Bot(unittest.TestCase):
             self.assertNotIn("%", bot.risiko_text(z))
 
     def test_backtest_bericht(self):
-        k = beispiel() + [Kerze(T0 + 35 * M15, 103, 999, 103, 120)]
+        k = beispiel(danach=[(103, 120, 102, 119)])
         self.assertIn("| **Alle** | 1 | 100% |", backtest.bericht(k, analysiere(k, h4_reihe()), 0.3))
 
 

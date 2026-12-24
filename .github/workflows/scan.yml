@@ -3,7 +3,7 @@ name: Gold-Scan
 on:
   schedule:
     # Kurz nach jedem Schluss einer M15-Kerze, Sonntag bis Freitag (UTC)
-    - cron: "2,17,32,47 * * * 0-5"
+    - cron: "4,19,34,49 * * * 0-5"
   workflow_dispatch:
     inputs:
       test:

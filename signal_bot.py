@@ -16,8 +16,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from daten import DatenFehler, kerzen, nur_handelszeit, us_termine
-from strategie import (M15, Regeln, Zone, analysiere, ergebnis, h4_trend,
-                       H4, jetzt_utc, markt_offen)
+from strategie import (H4, M15, Regeln, Setup, analysiere, h4_trend, jetzt_utc,
+                       markt_offen)
 
 ZUERICH = ZoneInfo("Europe/Zurich")
 STATE = Path(__file__).with_name("state.json")
@@ -85,29 +85,9 @@ def news_text(termine, jetzt: datetime) -> str:
     return "⛔️ <b>US-NACHRICHTEN: laut deiner Regel nicht handeln</b>\n" + "\n".join(zeilen)
 
 
-def begruendung(z: Zone) -> str:
-    long = z.seite == "LONG"
-    zeilen = [f"• H4-Trend {'aufwärts' if long else 'abwärts'}: Kurs "
-              f"{'&gt; EMA50 &gt; EMA200' if long else '&lt; EMA50 &lt; EMA200'}"]
-    if z.sweep_preis is not None:
-        zeilen.append(f"• Sweep: {'Tief' if long else 'Hoch'} {z.sweep_preis:.2f} "
-                      f"geholt ({uhr(z.sweep_zeit)})")
-    zeilen += [f"• Impulskerze {z.impuls_x:.1f} ATR", f"• FVG {z.luecke_x:.1f} ATR"]
-    return "\n".join(zeilen)
-
-
-def setup_text(z: Zone, news: str) -> str:
-    pfeil = "🟢" if z.seite == "LONG" else "🔴"
-    return (f"👀 <b>Setup gebildet: Gold {z.seite}</b> {pfeil}\n"
-            f"<b>Noch nicht einsteigen.</b> Auf den Rücklauf warten.\n\n"
-            f"Zone: {z.unten:.2f} bis {z.oben:.2f}\n"
-            f"50-%-Marke: {z.mitte:.2f}\n"
-            f"Zeit: {uhr(z.zeit)}\n\n{begruendung(z)}\n\n{news}")
-
-
-def risiko_text(z: Zone) -> str:
+def risiko_text(z: Setup) -> str:
     usd = z.risiko * USD_PRO_PUNKT
-    text = f"Risiko: {z.risiko:.2f} USD Kursabstand = {usd:.2f} USD bei 0.01 Lot"
+    text = f"💰 Risiko bei 0.01 Lot: {usd:.0f} USD"
     try:
         konto = float(umgebung("KONTO_USD", "0").replace(",", "."))
     except ValueError:
@@ -116,42 +96,57 @@ def risiko_text(z: Zone) -> str:
         prozent = usd / konto * 100
         text += f" ({prozent:.1f} % vom Konto)"
         if prozent > RISIKO_WARNUNG:
-            text += f"\n⚠️ Über {RISIKO_WARNUNG:.0f} % Risiko. 0.01 Lot ist hier zu gross."
+            text += f"\n⚠️ Über {RISIKO_WARNUNG:.0f} % Risiko, für dein Konto zu gross"
     return text
 
 
-def einstieg_text(z: Zone, kurs: float, danach: list, jetzt: datetime, news: str) -> str:
-    alter = jetzt - z.einstieg_zeit
-    minuten = int(alter.total_seconds() // 60)
-    richtung = 1 if z.seite == "LONG" else -1
-    vorsprung = (kurs - z.einstieg) * richtung
-    schon = ergebnis(z, danach)
-    if schon:
-        kopf = f"❌ <b>Verpasst: {schon} wurde schon erreicht. Nicht mehr einsteigen.</b>\n"
-    elif vorsprung > 0.25 * z.risiko:
-        kopf = "⚠️ <b>Der Kurs ist schon weggelaufen. Nicht hinterherlaufen.</b>\n"
-    elif alter > VERSPAETET:
-        kopf = f"⚠️ <b>Meldung ist {minuten} Minuten alt. Chart prüfen.</b>\n"
-    else:
-        kopf = ""
-    pfeil = "🟢" if z.seite == "LONG" else "🔴"
-    return (f"🎯 <b>Einstieg: Gold {z.seite}</b> {pfeil}\n{kopf}\n"
-            f"Einstieg: <b>{z.einstieg:.2f}</b>\n"
-            f"SL: <b>{z.sl:.2f}</b>\n"
-            f"TP: <b>{z.tp:.2f}</b> (2:1)\n"
-            f"Kurs jetzt: {kurs:.2f}\n"
-            f"{risiko_text(z)}\n"
-            f"Signalkerze geschlossen: {uhr(z.einstieg_zeit)} (vor {minuten} Min.)\n\n"
-            f"{begruendung(z)}\n"
-            f"• Rücklauf bis {z.mitte:.2f}, Kerze schliesst in Trendrichtung\n\n"
-            f"{news}\n"
-            f"Spread und Kurs bei IC Markets selbst prüfen. Kein Auto-Trade.")
+def gueltig_bis(z: Setup) -> datetime:
+    """Zählt nur Kerzen, in denen gehandelt wird (Tagespause und Wochenende nicht)."""
+    t, rest = z.zeit, Regeln().max_alter
+    while rest:
+        rest -= markt_offen(t)
+        t += M15
+    return t
 
 
-def test_text(m15, h4, zonen, jetzt: datetime) -> str:
+def setup_text(z: Setup, kurs: float, jetzt: datetime, news: str, offen: int) -> str:
+    kauf = z.seite == "BUY"
+    alter = int((jetzt - z.zeit).total_seconds() // 60)
+    bis = gueltig_bis(z)
+    ja = sum(ok for _, ok in z.pruefungen)
+    pruefung = "\n".join(f"{'✅' if ok else '➖'} {name}" for name, ok in z.pruefungen)
+    warnung = ""
+    if alter > VERSPAETET.total_seconds() / 60:
+        warnung += f"⚠️ Meldung ist {alter} Minuten alt, Chart prüfen\n"
+    if offen:
+        warnung += "⚠️ Ein früheres Signal läuft noch, das Risiko addiert sich\n"
+    return (f"🚨 <b>{z.seite} Setup Alert</b> {'🟢' if kauf else '🔴'}\n\n"
+            f"{'📈' if kauf else '📉'} Pair: <b>XAUUSD</b>\n\n"
+            f"Entry Zone: <b>{z.unten:.1f} - {z.oben:.1f}</b>\n"
+            f"Limit-Order: <b>{z.einstieg:.1f}</b>\n\n"
+            f"🛑 Stop Loss (SL): <b>{z.sl:.1f}</b>\n\n"
+            f"✅ Take Profit Targets\n"
+            f"TP1: <b>{z.tp(1):.1f}</b>\n"
+            f"TP2: <b>{z.tp(2):.1f}</b>\n"
+            f"TP3: <b>{z.tp(3):.1f}</b> oder offen\n\n"
+            f"Kurs jetzt: {kurs:.1f}\n"
+            f"Gültig bis etwa {uhr(bis)}\n"
+            f"{risiko_text(z)}\n\n"
+            f"🔎 <b>Strategie-Check: {ja} von {len(z.pruefungen)}</b>\n{pruefung}\n\n"
+            f"{news}\n{warnung}\n"
+            f"⚠️ Trade smart and stay disciplined.")
+
+
+def ablauf_text(z: Setup) -> str:
+    return (f"⌛️ <b>{z.seite} Setup abgelaufen</b>\n"
+            f"Die Limit-Order bei {z.einstieg:.1f} wurde nicht erreicht. "
+            f"Bitte in MetaTrader löschen.")
+
+
+def test_text(m15, h4, setups, jetzt: datetime) -> str:
     trend = {1: "aufwärts (nur Long)", -1: "abwärts (nur Short)", 0: "unklar (nichts tun)"}
     fertig = [x for x in h4 if x.zeit + H4 <= jetzt]
-    aktiv = [z for z in zonen if z.status == "aktiv"]
+    aktiv = [z for z in setups if z.status == "wartet"]
     termine = us_termine(jetzt)
     kommend = [(t, n) for t, n in termine or [] if t > jetzt]
     if termine is None:
@@ -164,24 +159,25 @@ def test_text(m15, h4, zonen, jetzt: datetime) -> str:
             f"Gold: {m15[-1].c:.2f} (Kerze von {uhr(m15[-1].zeit)})\n"
             f"H4-Trend: {trend[h4_trend(fertig, Regeln())[-1]]}\n"
             f"Markt: {'offen' if markt_offen(jetzt) else 'geschlossen'}\n"
-            f"Aktive Zonen: {len(aktiv)}\n"
+            f"Wartende Setups: {len(aktiv)}\n"
             f"Nächster wichtiger US-Termin: {naechster}")
 
 
 # ---------- Ablauf ----------
 
-def meldungen(zonen, m15, jetzt: datetime, state: dict):
-    """Liefert (Schlüssel, Art, Zone) für alles, was frisch und noch nicht gemeldet ist."""
-    for z in zonen:
-        if z.status == "einstieg" and jetzt - z.einstieg_zeit <= NICHT_MEHR_MELDEN:
-            art = "einstieg"
-        elif z.status == "aktiv" and jetzt - z.zeit <= NICHT_MEHR_MELDEN:
-            art = "setup"
-        else:
-            continue
-        schluessel = f"{art}-{z.id}"
-        if schluessel not in state["gemeldet"]:
-            yield schluessel, art, z
+def meldungen(setups, jetzt: datetime, state: dict):
+    """Liefert (Schlüssel, Art, Setup) für alles, was frisch und noch nicht gemeldet ist."""
+    schon = state["gemeldet"]
+    for z in setups:
+        neu, ablauf = f"setup-{z.id}", f"ablauf-{z.id}"
+        # Hat der Kurs TP1 oder SL schon erreicht, ist das Setup vorbei
+        vorbei = z.status in ("fertig", "abgelaufen") or z.ziele > 0 or z.r_geteilt is not None
+        if neu not in schon:
+            if jetzt - z.zeit <= NICHT_MEHR_MELDEN and not vorbei:
+                yield neu, "setup", z
+        elif (z.status == "abgelaufen" and ablauf not in schon
+              and jetzt - z.ende_zeit <= timedelta(days=1)):
+            yield ablauf, "ablauf", z
 
 
 def lauf(test: bool, state: dict, jetzt: datetime) -> None:
@@ -189,31 +185,32 @@ def lauf(test: bool, state: dict, jetzt: datetime) -> None:
         print("Markt geschlossen, nichts zu tun.")
         return
     symbol = umgebung("SYMBOL", "XAU/USD")
-    regeln = Regeln(sweep_noetig=umgebung("REQUIRE_SWEEP", "true").lower() != "false")
+    regeln = Regeln(sweep_noetig=umgebung("REQUIRE_SWEEP", "false").lower() == "true")
     m15 = nur_handelszeit(kerzen(symbol, "15min", 1000))
     h4 = nur_handelszeit(kerzen(symbol, "4h", 1000), 16)
     if len(m15) < 100 or len(h4) <= regeln.ema_vorlauf:
         raise DatenFehler(f"Zu wenig Kursdaten (M15: {len(m15)}, H4: {len(h4)})")
     fertig = [x for x in m15 if x.zeit + M15 <= jetzt]
-    zonen = analysiere(fertig, h4, regeln)
+    setups = analysiere(fertig, h4, regeln)
     print(f"Letzte Kerze {m15[-1].zeit:%d.%m. %H:%M} UTC, Kurs {m15[-1].c:.2f}, "
-          f"aktive Zonen: {sum(z.status == 'aktiv' for z in zonen)}")
+          f"wartende Setups: {sum(z.status == 'wartet' for z in setups)}")
 
     if test:
-        sende(test_text(m15, h4, zonen, jetzt))
+        sende(test_text(m15, h4, setups, jetzt))
         print("Testnachricht gesendet.")
     elif jetzt - m15[-1].zeit > timedelta(minutes=60):
         print("Kursdaten sind über 60 Minuten alt (Feiertag oder Störung).")
 
-    offen = list(meldungen(zonen, m15, jetzt, state))
+    offen = list(meldungen(setups, jetzt, state))
     if offen:
         news = news_text(us_termine(jetzt), jetzt)
         for schluessel, art, z in offen:
             if art == "setup":
-                sende(setup_text(z, news))
+                laufend = sum(x is not z and x.status in ("wartet", "offen")
+                              and f"setup-{x.id}" in state["gemeldet"] for x in setups)
+                sende(setup_text(z, m15[-1].c, jetzt, news, laufend))
             else:
-                danach = m15[z.einstieg_index + 1:]
-                sende(einstieg_text(z, m15[-1].c, danach, jetzt, news))
+                sende(ablauf_text(z))
             state["gemeldet"][schluessel] = jetzt.isoformat()
             print(f"Gesendet: {schluessel}")
     state.pop("stoerung", None)

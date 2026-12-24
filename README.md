@@ -5,15 +5,22 @@
 Prüft XAU/USD etwa alle 15 Minuten gegen eine feste Checkliste und meldet Treffer per Telegram.
 **Der Bot handelt nie selbst.** Er kann keine Orders aufgeben.
 
-## Checkliste
+## Regeln
 
-1. **H4-Trend:** Kurs > EMA50 > EMA200 = nur Long, umgekehrt nur Short, sonst nichts.
-2. **Sweep:** Ein Docht holt das Tief (Short: Hoch) der letzten 20 Kerzen, der Schluss liegt wieder zurück. Höchstens 12 Kerzen vor der FVG.
-3. **Impulskerze:** mindestens 1.5 ATR von Hoch bis Tief, Schluss in Trendrichtung.
-4. **FVG:** mindestens 0.3 ATR.
-5. **Einstieg:** Eine Kerze läuft bis 50 % der Zone zurück und schliesst jenseits davon in Trendrichtung. SL hinter Zone und Docht plus 0.1 ATR, TP bei 2:1.
-6. **Zone ungültig:** nach einem Schluss durch die Zone oder nach 60 Kerzen.
-7. **US-Nachrichten:** Warnung bei wichtigen Terminen 60 Minuten vorher bis 30 Minuten nachher.
+Ein Signal kommt nur, wenn alle vier Punkte erfüllt sind (Sell jeweils umgekehrt):
+
+1. **H4-Trend:** Kurs > EMA50 > EMA200.
+2. **Impulskerze:** mindestens 1.5 ATR, Schluss in Trendrichtung.
+3. **FVG:** Lücke von mindestens 0.3 ATR. Sie ist die Entry-Zone.
+4. **Strukturbruch:** Schluss über dem Hoch der 20 Kerzen vor dem Impuls.
+
+- **Entry:** Limit-Order in der Mitte der Zone, gültig für 60 Kerzen (15 Handelsstunden)
+- **SL:** hinter dem Extrem der letzten 13 Kerzen
+- **TP1, TP2, TP3:** 1, 2 und 3 mal der SL-Abstand
+
+Sweep, M15-Trend, EMA 9/21, RSI, ADX, Handelszeit und Discount/Premium werden geprüft und
+angezeigt, entscheiden aber nicht mit: Über 4 Jahre haben sie die Ergebnisse nicht verbessert.
+Bei wichtigen US-Nachrichten (60 Minuten vorher bis 30 Minuten nachher) steht eine Warnung dabei.
 
 ## Bedienung am Handy
 
@@ -31,7 +38,7 @@ Settings → Secrets and variables → Actions
 | Secret | `TELEGRAM_TOKEN` | Token von BotFather |
 | Secret | `TELEGRAM_CHAT_ID` | deine Chat-ID |
 | Secret, freiwillig | `KONTO_USD` | Kontogrösse, dann steht das Risiko in % in der Meldung |
-| Variable, freiwillig | `REQUIRE_SWEEP` | `false` = auch Setups ohne Sweep |
+| Variable, freiwillig | `REQUIRE_SWEEP` | `true` = nur Setups mit Liquidity Sweep |
 
 Schlüssel gehören nur dorthin, nie in eine Datei: Dieses Repository ist öffentlich.
 
