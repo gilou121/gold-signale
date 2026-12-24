@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from strategie import Kerze, markt_offen
+from strategie import M15, Kerze, markt_offen
 
 KALENDER = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 
@@ -67,8 +67,13 @@ def lese_kerzen(werte: list) -> List[Kerze]:
     return [aus[t] for t in sorted(aus)]
 
 
-def nur_handelszeit(k: List[Kerze]) -> List[Kerze]:
-    return [x for x in k if markt_offen(x.zeit)]
+def nur_handelszeit(k: List[Kerze], viertelstunden: int = 1) -> List[Kerze]:
+    """Twelve Data liefert auch Wochenendkerzen, die es beim Broker nicht gibt.
+
+    Eine Kerze bleibt, wenn der Markt in mindestens einer ihrer Viertelstunden offen war.
+    """
+    return [x for x in k if any(markt_offen(x.zeit + n * M15)
+                                for n in range(viertelstunden))]
 
 
 def us_termine(jetzt: datetime) -> Optional[list]:

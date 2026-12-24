@@ -191,7 +191,7 @@ def lauf(test: bool, state: dict, jetzt: datetime) -> None:
     symbol = umgebung("SYMBOL", "XAU/USD")
     regeln = Regeln(sweep_noetig=umgebung("REQUIRE_SWEEP", "true").lower() != "false")
     m15 = nur_handelszeit(kerzen(symbol, "15min", 1000))
-    h4 = kerzen(symbol, "4h", 1000)
+    h4 = nur_handelszeit(kerzen(symbol, "4h", 1000), 16)
     if len(m15) < 100 or len(h4) <= regeln.ema_vorlauf:
         raise DatenFehler(f"Zu wenig Kursdaten (M15: {len(m15)}, H4: {len(h4)})")
     fertig = [x for x in m15 if x.zeit + M15 <= jetzt]

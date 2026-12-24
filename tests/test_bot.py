@@ -114,6 +114,13 @@ class Strategie(unittest.TestCase):
 
 
 class Daten(unittest.TestCase):
+    def test_wochenende_raus(self):
+        fr = datetime(2026, 12, 18, 20, tzinfo=timezone.utc)  # Markt schliesst 22 Uhr UTC
+        k = [Kerze(fr + i * H4, 1, 1, 1, 1) for i in range(14)]
+        # Fr 20 Uhr bleibt, dann erst wieder So 20 Uhr (öffnet 23 Uhr) und Mo 0 Uhr
+        self.assertEqual([x.zeit for x in daten.nur_handelszeit(k, 16)],
+                         [k[0].zeit, k[12].zeit, k[13].zeit])
+
     def test_kerzen_lesen(self):
         roh = [{"datetime": "2026-12-24 10:15:00", "open": "2", "high": "3", "low": "1", "close": "2"},
                {"datetime": "2026-12-24 10:00:00", "open": "1", "high": "3", "low": "1", "close": "2"}]
@@ -139,6 +146,7 @@ class Bot(unittest.TestCase):
         gesendet = []
         with mock.patch.object(bot, "kerzen", side_effect=lambda s, i, n: h4_reihe() if i == "4h" else self.lang(k)), \
              mock.patch.object(bot, "us_termine", return_value=[]), \
+             mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, n=1: k), \
              mock.patch.object(bot, "sende", gesendet.append), \
              mock.patch("builtins.print"):
             bot.lauf(False, state, jetzt)

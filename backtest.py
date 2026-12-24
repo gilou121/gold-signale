@@ -103,7 +103,7 @@ def main():
     symbol = os.environ.get("SYMBOL") or "XAU/USD"
     try:
         # H4 braucht Vorlauf für die EMA200
-        h4 = lade(symbol, "4h", ab - timedelta(days=130))
+        h4 = nur_handelszeit(lade(symbol, "4h", ab - timedelta(days=130)), 16)
         m15 = nur_handelszeit(lade(symbol, "15min", ab))
     except DatenFehler as e:
         print(f"FEHLER: {e}")
