@@ -21,5 +21,27 @@
   "r_tp2": null,
   "r_geteilt": null,
   "gemeldet": false
+ },
+ {
+  "id": "SELL-20261227T2345",
+  "symbol": "XAU/USD",
+  "seite": "SELL",
+  "zeit": "2026-12-27T23:45:00+00:00",
+  "unten": 3630.81839,
+  "oben": 3631.60953,
+  "sl": 3641.08138,
+  "checks": [
+   "H4-Trend",
+   "Impuls + FVG",
+   "Strukturbruch",
+   "Liquidity Sweep",
+   "EMA 9/21",
+   "Trendstärke ADX"
+  ],
+  "status": "wartet",
+  "ziele": 0,
+  "r_tp2": null,
+  "r_geteilt": null,
+  "gemeldet": false
  }
 ]
