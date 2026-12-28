@@ -1,1 +1,25 @@
-[]
+[
+ {
+  "id": "SELL-20261228T0730",
+  "symbol": "AUD/USD",
+  "seite": "SELL",
+  "zeit": "2026-12-28T07:30:00+00:00",
+  "unten": 0.64881,
+  "oben": 0.64927,
+  "sl": 0.65002,
+  "checks": [
+   "H4-Trend",
+   "Impuls + FVG",
+   "Strukturbruch",
+   "M15-Trend EMA50/200",
+   "EMA 9/21",
+   "RSI",
+   "Trendstärke ADX"
+  ],
+  "status": "wartet",
+  "ziele": 0,
+  "r_tp2": null,
+  "r_geteilt": null,
+  "gemeldet": false
+ }
+]
