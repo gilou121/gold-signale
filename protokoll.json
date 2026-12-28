@@ -16,11 +16,11 @@
    "Trendstärke ADX",
    "Premium"
   ],
-  "status": "wartet",
+  "status": "fertig",
   "ziele": 0,
-  "r_tp2": null,
-  "r_geteilt": null,
-  "gemeldet": false
+  "r_tp2": -1.0,
+  "r_geteilt": -1.0,
+  "gemeldet": true
  },
  {
   "id": "SELL-20261227T2345",
@@ -38,10 +38,10 @@
    "EMA 9/21",
    "Trendstärke ADX"
   ],
-  "status": "offen",
+  "status": "fertig",
   "ziele": 0,
-  "r_tp2": null,
-  "r_geteilt": null,
-  "gemeldet": false
+  "r_tp2": -1.0,
+  "r_geteilt": -1.0,
+  "gemeldet": true
  }
 ]
