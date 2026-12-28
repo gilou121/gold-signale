@@ -55,6 +55,8 @@ class Setup:
     ziele: int = 0                      # wie viele TPs erreicht wurden
     r_geteilt: Optional[float] = None   # je 1/3 bei TP1-3, nach TP1 SL auf Einstand
     r_tp2: Optional[float] = None       # alles bei TP2, SL bleibt stehen
+    r_schutz: Optional[float] = None    # so meldet es der Bot: TP2, nach TP1 SL auf Einstand
+    ende_schutz: Optional[datetime] = None
 
     @property
     def richtung(self) -> int:
@@ -223,7 +225,8 @@ def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
     """Spielt nach, was mit einer Limit-Order in der Zonenmitte passiert wäre.
 
     Vorsichtig gerechnet: Trifft eine Kerze SL und TP, zählt SL. In der Kerze der
-    Füllung zählt ein SL, ein TP aber nicht.
+    Füllung zählt ein SL, ein TP aber nicht. Bei r_schutz gilt der SL auf Einstand erst
+    eine ganze Kerze nach TP1: So lange dauert es, bis die Nachricht gelesen ist.
     """
     kauf, s = z.seite == "BUY", z.richtung
     letzte = z.index + max_alter
@@ -235,6 +238,7 @@ def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
             z.status, z.ende_wartend, z.ende_zeit = "abgelaufen", letzte, k[letzte].zeit + M15
         return
     z.status, z.ende_wartend = "offen", j
+    schutz_ab = None
     for n in range(j, len(k)):
         x = k[n]
         gegen, dafuer = (x.l, x.h) if kauf else (x.h, x.l)
@@ -253,7 +257,22 @@ def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
                 z.r_tp2 = -1.0
             elif n > j and (dafuer - z.tp(2)) * s >= 0:
                 z.r_tp2 = 2.0
-        if z.r_geteilt is not None and z.r_tp2 is not None:
+        if z.r_schutz is None:
+            aktiv = schutz_ab is not None and n >= schutz_ab
+            am_start = (x.o - z.einstieg) * s / z.risiko
+            if aktiv and n == schutz_ab and am_start <= 0:
+                z.r_schutz = max(am_start, -1.0)  # SL geht nicht mehr auf Einstand: schliessen
+            elif aktiv and (gegen - z.einstieg) * s <= 0:
+                z.r_schutz = 0.0
+            elif sl_weg:
+                z.r_schutz = -1.0
+            elif n > j and (dafuer - z.tp(2)) * s >= 0:
+                z.r_schutz = 2.0
+            elif n > j and schutz_ab is None and (dafuer - z.tp(1)) * s >= 0:
+                schutz_ab = n + 2
+            if z.r_schutz is not None:
+                z.ende_schutz = x.zeit + M15
+        if z.r_geteilt is not None and z.r_tp2 is not None and z.r_schutz is not None:
             z.status, z.ende_zeit = "fertig", x.zeit + M15
             return
 

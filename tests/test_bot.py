@@ -58,17 +58,23 @@ class Strategie(unittest.TestCase):
 
     def test_ausgaenge(self):
         # Risiko knapp 4: TP1 um 105.3, TP2 um 109.1, TP3 um 112.9
-        faelle = [([(103, 103, 90, 95)], -1, -1),
-                  ([(103, 106, 102, 105), (105, 105, 101, 102), (102, 102, 90, 95)], 1 / 3, -1),
-                  ([(103, 110, 102, 109), (105, 105, 101, 102)], 1, 2),
-                  ([(103, 120, 102, 119)], 2, 2),
-                  ([(103, 120, 90, 119)], -1, -1)]  # SL und TP in einer Kerze: SL
-        for danach, geteilt, tp2 in faelle:
+        faelle = [([(103, 103, 90, 95)], -1, -1, -1),
+                  ([(103, 106, 102, 105), (105, 105, 101, 102), (102, 102, 90, 95)], 1 / 3, -1, 0),
+                  # zurück, bevor der SL verschoben ist: zum Marktpreis raus
+                  ([(103, 106, 100, 101), (101, 101, 100, 100), (99.5, 100, 90, 95)], 1 / 3, -1, -0.5),
+                  ([(103, 106, 102, 105), (105, 105, 90, 95)], 1 / 3, -1, -1),
+                  ([(103, 106, 102, 105), (105, 107, 104, 106), (106, 110, 103, 109), (105, 105, 101, 102)], 1, 2, 2),
+                  ([(103, 110, 102, 109), (105, 105, 101, 102)], 1, 2, 2),
+                  ([(103, 120, 102, 119)], 2, 2, 2),
+                  ([(103, 120, 90, 119)], -1, -1, -1)]  # SL und TP in einer Kerze: SL
+        for danach, geteilt, tp2, schutz in faelle:
             for r in (1, -1):
                 z, = analysiere(beispiel(r, danach), h4_reihe(r))
                 self.assertEqual(z.status, "fertig")
                 self.assertAlmostEqual(z.r_geteilt, geteilt)
                 self.assertAlmostEqual(z.r_tp2, tp2)
+                self.assertAlmostEqual(z.r_schutz, schutz, delta=0.05)
+                self.assertIsNotNone(z.ende_schutz)
 
     def test_falscher_trend(self):
         self.assertEqual(analysiere(beispiel(), h4_reihe(-1)), [])
@@ -236,7 +242,9 @@ class Bot(unittest.TestCase):
     def test_ergebnis_wird_einmal_gemeldet(self):
         ruhig = [(106, 107, 105, 106)] * 60
         faelle = [(beispiel(danach=[(103, 120, 102, 119)]), "TP2 erreicht", 2),
-                  (beispiel(danach=[(103, 106, 102, 105), (105, 105, 90, 95)]), "TP1 war vorher", -1),
+                  (beispiel(danach=[(103, 103, 90, 95)]), "SL erreicht", -1),
+                  (beispiel(danach=[(103, 106, 102, 105), (105, 105, 104, 105), (104, 104, 101, 102)]),
+                   "voller SL vermieden", 0),
                   (beispiel()[:33] + [Kerze(T0 + (33 + i) * M15, *w) for i, w in enumerate(ruhig)],
                    "löschen", None)]
         for k, text, r in faelle:
@@ -245,9 +253,28 @@ class Bot(unittest.TestCase):
             ende = T0 + len(k) * M15
             nachricht, = self.lauf(ende, state, k, buch)
             self.assertIn(text, nachricht)
-            self.assertEqual(buch[0]["r_tp2"], r)
+            self.assertEqual(buch[0]["r"], r)
             self.assertEqual(self.lauf(ende, state, k, buch), [])
             self.assertEqual(json.loads(json.dumps(buch)), buch)
+
+    def test_tp1_meldung_einmal(self):
+        k = beispiel(danach=[(103, 106, 102, 105), (105, 105, 104, 105)])
+        state, buch = {"gemeldet": {}}, []
+        self.assertIn("auf den Entry ziehen", self.lauf(T0 + 33 * M15, state, k[:33], buch)[0])
+        n, = self.lauf(T0 + 36 * M15, state, k[:36], buch)
+        self.assertIn("TP1 erreicht", n)
+        self.assertIn("<b>101.5</b>", n)
+        self.assertTrue(protokoll.laeuft(buch[0]))
+        self.assertEqual(self.lauf(T0 + 37 * M15, state, k, buch), [])
+
+    def test_nur_ein_signal_pro_richtung(self):
+        z, = analysiere(beispiel(), h4_reihe())
+        e = protokoll.neuer_eintrag(z, GOLD)
+        self.assertEqual(bot.gleiche_wette(z, GOLD, [e]), ["XAUUSD BUY"])
+        self.assertEqual(bot.gleiche_wette(z, GOLD, [dict(e, seite="SELL")]), [])
+        self.assertEqual(bot.gleiche_wette(z, GOLD, [dict(e, status="offen", r=0.0)]), [])
+        self.assertEqual(bot.gleiche_wette(z, GOLD, [dict(e, status="abgelaufen")]), [])
+        self.assertEqual(len(backtest.nur_eins_pro_richtung([(GOLD, z), (GOLD, z)])), 1)
 
     def test_wochenbilanz(self):
         fr = datetime(2026, 12, 18, 20, 5, tzinfo=timezone.utc)
@@ -256,9 +283,9 @@ class Bot(unittest.TestCase):
         self.assertFalse(bot.bericht_faellig(fr - timedelta(hours=1), {}))
         self.assertIn("noch nichts", protokoll.wochenbericht([], fr, BOTS["gold"]))
         e = protokoll.neuer_eintrag(analysiere(beispiel(), h4_reihe())[0], GOLD)
-        e.update(zeit=fr.isoformat(), status="fertig", r_tp2=-1.0)
-        self.assertIn("0 von 1", protokoll.wochenbericht([e], fr, BOTS["gold"]))
-        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r_tp2=-1.0 - i / 99) for i in range(40)], fr, BOTS["gold"]))
+        e.update(zeit=fr.isoformat(), status="fertig", r=-1.0)
+        self.assertIn("0x TP2, 0x SL vermieden, 1x SL", protokoll.wochenbericht([e], fr, BOTS["gold"]))
+        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r=-1.0 - i / 99) for i in range(40)], fr, BOTS["gold"]))
 
     def test_gueltig_ueber_wochenende(self):
         z, = analysiere(beispiel(), h4_reihe())
@@ -276,18 +303,16 @@ class Bot(unittest.TestCase):
         # T0 ist Mitternacht UTC, das Setup entsteht um 8:15 UTC = 3:15 New York
         state, buch = {"gemeldet": {}}, []
         n = self.lauf(T0 + 33 * M15, state, beispiel()[:33], buch, "forex")
-        self.assertEqual(len(n), 6)
-        self.assertEqual({e["symbol"] for e in buch}, {m.symbol for m in FX.values()})
-        self.assertNotIn("Läuft schon", n[0])
+        # Alle sechs haben ein Buy, aber je Dollar-Richtung kommt nur eines durch
+        self.assertEqual([e["symbol"] for e in buch], ["EUR/USD", "USD/JPY"])
+        self.assertEqual(len(n), 2)
         self.assertTrue(all("TESTBETRIEB" in x for x in n))
-        self.assertNotIn("Läuft schon", n[1])               # USDJPY Buy: andere Dollar-Seite
-        self.assertIn("dieselbe Richtung: EURUSD BUY", n[2])  # GBPUSD Buy
         self.assertEqual(self.lauf(T0 + 33 * M15, state, beispiel()[:33], buch, "forex"), [])
         ende = beispiel(danach=[(103, 120, 102, 119)])
         n = self.lauf(T0 + 36 * M15, state, ende, buch, "forex")
-        self.assertEqual(len(n), 6)
+        self.assertEqual(len(n), 2)  # und die ausgelassenen kommen nicht verspätet
         self.assertTrue(all("aufgegangen" in x for x in n))
-        self.assertIn("GBPUSD: 1 von 1", protokoll.wochenbericht(buch, T0, BOTS["forex"]))
+        self.assertIn("USDJPY: 1x TP2", protokoll.wochenbericht(buch, T0, BOTS["forex"]))
 
     def test_forex_nur_in_handelsstunden(self):
         z, = analysiere(beispiel(), h4_reihe())
@@ -309,7 +334,7 @@ class Bot(unittest.TestCase):
              mock.patch.object(bot, "sende", raus.append), mock.patch("builtins.print"):
             with self.assertRaisesRegex(daten.DatenFehler, "EURUSD: weg"):
                 bot.lauf(BOTS["forex"], False, {"gemeldet": {}}, [], T0 + 33 * M15)
-        self.assertEqual(len(raus), 5)
+        self.assertEqual(len(raus), 2)  # USDJPY und GBPUSD
 
     def test_pips_und_dollar(self):
         self.assertAlmostEqual(FX["EURUSD"].usd(0.0020, 1.1), 2)          # 20 Pips
@@ -319,7 +344,7 @@ class Bot(unittest.TestCase):
 
     def test_backtest_bericht(self):
         k = beispiel(danach=[(103, 120, 102, 119)])
-        self.assertIn("| **Alle** | 1 | 100% |", backtest.bericht("T", [(GOLD, z) for z in analysiere(k, h4_reihe())]))
+        self.assertIn("| **Alle** | 1 | 100% | 0% |", backtest.bericht("T", [(GOLD, z) for z in analysiere(k, h4_reihe())]))
 
 
 if __name__ == "__main__":

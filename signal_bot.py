@@ -118,8 +118,7 @@ def gueltig_bis(z: Setup, pause: bool = True) -> datetime:
 
 
 def setup_text(z: Setup, m: Markt, kurs: float, jetzt: datetime, news: str,
-               gleich: list, hinweis: str = "") -> str:
-    """gleich: laufende Signale, die in dieselbe Richtung wetten"""
+               hinweis: str = "") -> str:
     p = f".{m.stellen}f"
     kauf = z.seite == "BUY"
     alter = int((jetzt - z.zeit).total_seconds() // 60)
@@ -129,9 +128,6 @@ def setup_text(z: Setup, m: Markt, kurs: float, jetzt: datetime, news: str,
     warnung = ""
     if alter > VERSPAETET.total_seconds() / 60:
         warnung += f"⚠️ Meldung ist {alter} Minuten alt, Chart prüfen\n"
-    if gleich:
-        warnung += (f"⚠️ Läuft schon in dieselbe Richtung: {', '.join(gleich)}. "
-                    "Das Risiko addiert sich\n")
     return (f"🚨 <b>{z.seite} Setup Alert</b> {'🟢' if kauf else '🔴'}\n\n"
             f"{'📈' if kauf else '📉'} Pair: <b>{m.broker}</b>\n\n"
             f"Entry Zone: <b>{z.unten:{p}} - {z.oben:{p}}</b>\n"
@@ -140,7 +136,8 @@ def setup_text(z: Setup, m: Markt, kurs: float, jetzt: datetime, news: str,
             f"✅ Take Profit Targets\n"
             f"TP1: <b>{z.tp(1):{p}}</b>\n"
             f"TP2: <b>{z.tp(2):{p}}</b>\n"
-            f"TP3: <b>{z.tp(3):{p}}</b> oder offen\n\n"
+            f"TP3: <b>{z.tp(3):{p}}</b> oder offen\n"
+            f"🔒 Bei TP1 den SL auf den Entry ziehen, ich melde mich dann\n\n"
             f"Kurs jetzt: {kurs:{p}}\n"
             f"Gültig bis etwa {uhr(bis)}\n"
             f"{risiko_text(z, m)}\n\n"
@@ -185,9 +182,9 @@ def neue_setups(setups, m: Markt, art: BotArt, jetzt: datetime, state: dict):
             yield z
 
 
-def gleiche_richtung(z: Setup, m: Markt, buch: list) -> list:
-    """Alle Märkte hier hängen am Dollar: Mehrere Signale sind oft dieselbe Wette."""
-    return [f"{protokoll.markt(e).broker} {e['seite']}" for e in buch if protokoll.ist_offen(e)
+def gleiche_wette(z: Setup, m: Markt, buch: list) -> list:
+    """Laufende Signale mit derselben Dollar-Richtung. Sie landen oft zusammen im SL."""
+    return [f"{protokoll.markt(e).broker} {e['seite']}" for e in buch if protokoll.laeuft(e)
             and protokoll.markt(e).dollar(e["seite"]) == m.dollar(z.seite)]
 
 
@@ -223,14 +220,25 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
         e["gemeldet"] = True
         print(f"Ergebnis gesendet: {protokoll.markt(e).broker} {e['id']}")
 
-    neu = list(neue_setups(setups, m, art, jetzt, state))
+    for e in protokoll.tp1_erreicht(buch, m):
+        sende(protokoll.tp1_text(e))
+        e["tp1_gemeldet"] = True
+        print(f"TP1 gemeldet: {m.broker} {e['id']}")
+
+    neu = []
+    for z in neue_setups(setups, m, art, jetzt, state):
+        gleich = gleiche_wette(z, m, buch)
+        if gleich:
+            state["gemeldet"][schluessel(z, m)] = jetzt.isoformat()  # auch später nicht senden
+            print(f"Ausgelassen: {m.broker} {z.id}, es läuft schon {', '.join(gleich)}")
+        else:
+            neu.append(z)
+            buch.append(protokoll.neuer_eintrag(z, m))
     if neu:
         news = news_text(termine(jetzt), jetzt, m)
         for z in neu:
-            sende(setup_text(z, m, kurs, jetzt, news, gleiche_richtung(z, m, buch),
-                             art.hinweis))
+            sende(setup_text(z, m, kurs, jetzt, news, art.hinweis))
             state["gemeldet"][schluessel(z, m)] = jetzt.isoformat()
-            buch.append(protokoll.neuer_eintrag(z, m))
             print(f"Gesendet: {m.broker} {z.id}")
 
     trend = {1: "aufwärts, nur Buy", -1: "abwärts, nur Sell", 0: "unklar, nichts tun"}

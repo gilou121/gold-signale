@@ -17,6 +17,12 @@ Ein Signal kommt nur, wenn alle vier Punkte erfüllt sind (Sell jeweils umgekehr
 - **Entry:** Limit-Order in der Mitte der Zone, gültig für 60 Kerzen (15 Handelsstunden)
 - **SL:** hinter dem Extrem der letzten 13 Kerzen
 - **TP1, TP2, TP3:** 1, 2 und 3 mal der SL-Abstand
+- **Nach TP1:** SL auf den Entry ziehen. Der Bot schickt dafür eine Nachricht.
+- **Nur ein Signal pro Richtung:** Solange eines läuft oder wartet, kommt kein zweites. Bei Währungen
+  zählt die Dollar-Richtung über alle Paare.
+
+Die letzten beiden Regeln senken im Backtest über 4 Jahre die vollen Stop-Losses bei Gold von 11 auf
+4 pro Monat und bei Währungen von 40 auf 9. Der Gewinn pro Trade wird dadurch nicht besser.
 
 Sweep, M15-Trend, EMA 9/21, RSI, ADX, Handelszeit und Discount/Premium werden geprüft und
 angezeigt, entscheiden aber nicht mit: Über 4 Jahre haben sie die Ergebnisse nicht verbessert.
@@ -24,7 +30,7 @@ Bei wichtigen US-Nachrichten (60 Minuten vorher bis 30 Minuten nachher) steht ei
 
 ## Erfolgskontrolle
 
-Der Bot verfolgt jedes gemeldete Signal bis TP2, SL oder Ablauf, schickt das Ergebnis und
+Der Bot verfolgt jedes gemeldete Signal bis TP2, Entry (nach TP1), SL oder Ablauf, schickt das Ergebnis und
 führt Buch in `protokoll.json`. Freitags ab 21 Uhr (im Sommer 22 Uhr) kommt die Wochenbilanz.
 Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
 
@@ -39,7 +45,6 @@ Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
 
 Gleiche Regeln für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigenem Spread,
 Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bis 22 Uhr Zürich).
-Er warnt, wenn mehrere Signale dieselbe Dollar-Wette sind.
 
 **Im Backtest über 4 Jahre war er im Minus.** Seine Signale sind nur fürs Demokonto.
 

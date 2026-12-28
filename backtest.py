@@ -35,8 +35,9 @@ def bereich(r):
 
 def zeile(name, r):
     if not r:
-        return f"| {name} | 0 | - | - | - |"
+        return f"| {name} | 0 | - | - | - | - |"
     return (f"| {name} | {len(r)} | {sum(x > 0 for x in r) / len(r):.0%} | "
+            f"{sum(x <= -1 for x in r) / len(r):.0%} | "
             f"{sum(r) / len(r):+.2f} R | {sum(r):+.1f} R |")
 
 
@@ -60,6 +61,18 @@ def urteil(r):
     return "nicht von Zufall zu unterscheiden"
 
 
+def nur_eins_pro_richtung(setups):
+    """Wie der Bot: kein neues Signal, solange eines mit derselben Dollar-Richtung läuft."""
+    frei, aus = {}, []
+    for m, z in sorted(setups, key=lambda t: t[1].zeit):
+        d = m.dollar(z.seite)
+        if d in frei and (frei[d] is None or z.zeit < frei[d]):
+            continue
+        frei[d] = z.ende_schutz or (z.ende_zeit if z.status == "abgelaufen" else None)
+        aus.append((m, z))
+    return aus
+
+
 def bericht(titel, setups) -> str:
     """setups: Liste (Markt, Setup), beliebig gemischt"""
     setups = sorted(setups, key=lambda t: t[1].zeit)
@@ -69,13 +82,14 @@ def bericht(titel, setups) -> str:
     if not fertig:
         return "\n".join(aus + ["Keine abgeschlossenen Trades."])
     teile = {"Je 1/3 bei TP1, TP2, TP3 (nach TP1 SL auf Einstand)": "r_geteilt",
-             "Alles bei TP2 (geht mit 0.01 Lot)": "r_tp2"}
+             "Alles bei TP2, nach TP1 SL auf Einstand (so rechnet der Bot)": "r_schutz",
+             "Alles bei TP2, SL bleibt stehen": "r_tp2"}
     for name, feld in teile.items():
         netto = [(m, z, getattr(z, feld) - m.spread / z.risiko) for m, z in fertig]
         r = [x for _, _, x in netto]
         _, lo, hi = bereich(r)
-        aus += [f"## {name}", "", "| | Trades | im Plus | Schnitt pro Trade | Summe |",
-                "|---|---|---|---|---|", zeile("**Alle**", r)]
+        aus += [f"## {name}", "", "| | Trades | im Plus | voller SL | Schnitt pro Trade | Summe |",
+                "|---|---|---|---|---|---|", zeile("**Alle**", r)]
         aus += [zeile(s, [x for _, z, x in netto if z.seite == s]) for s in ("BUY", "SELL")]
         maerkte = list(dict.fromkeys(m.broker for m, _, _ in netto))
         if len(maerkte) > 1:
@@ -113,7 +127,8 @@ def main():
     except DatenFehler as e:
         print(f"FEHLER: {e}")
         return 1
-    text = bericht(f"Backtest {art.name}, {ab:%d.%m.%Y} bis {jetzt:%d.%m.%Y}", alle)
+    text = bericht(f"Backtest {art.name}, {ab:%d.%m.%Y} bis {jetzt:%d.%m.%Y}",
+                   nur_eins_pro_richtung(alle))
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:

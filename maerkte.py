@@ -43,7 +43,7 @@ class BotArt:
     name: str
     maerkte: Tuple[Markt, ...]
     datei: str                         # Anhang für state/protokoll
-    test_treffer: int                  # Backtest, alles bei TP2
+    test_quote: Tuple[int, int, int]   # Backtest in %: TP2, ohne Verlust, SL
     test_schnitt: float
     stunden_ny: Tuple[int, int] = (0, 24)  # nur in diesen New Yorker Stunden suchen
     h4_merken: bool = False            # spart Abfragen beim Gratis-Plan
@@ -51,12 +51,12 @@ class BotArt:
 
 
 BOTS = {
-    "gold": BotArt("Gold", (GOLD,), "", 38, 0.10),
+    "gold": BotArt("Gold", (GOLD,), "", (28, 26, 46), 0.07),
     # USD/CNY fehlt mit Absicht: IC Markets führt es nicht (nur USDCNH).
     "forex": BotArt("Forex", (
         _paar("EUR/USD", 1.0), _paar("USD/JPY", 1.2, 3), _paar("GBP/USD", 1.3),
         _paar("USD/CHF", 1.5), _paar("USD/CAD", 1.5), _paar("AUD/USD", 1.2),
-    ), "_forex", 33, -0.08, stunden_ny=(2, 16), h4_merken=True,
+    ), "_forex", (26, 21, 53), -0.08, stunden_ny=(2, 16), h4_merken=True,
         hinweis="🧪 <b>TESTBETRIEB:</b> Diese Regeln waren bei Währungen im Backtest "
                 "im Minus. Nur Demokonto."),
 }
