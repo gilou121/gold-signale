@@ -43,5 +43,28 @@
   "r_tp2": null,
   "r_geteilt": null,
   "gemeldet": false
+ },
+ {
+  "id": "BUY-20261228T0815",
+  "symbol": "USD/CHF",
+  "seite": "BUY",
+  "zeit": "2026-12-28T08:15:00+00:00",
+  "unten": 0.86467,
+  "oben": 0.86493,
+  "sl": 0.86369,
+  "checks": [
+   "H4-Trend",
+   "Impuls + FVG",
+   "Strukturbruch",
+   "M15-Trend EMA50/200",
+   "EMA 9/21",
+   "RSI",
+   "London/New York"
+  ],
+  "status": "wartet",
+  "ziele": 0,
+  "r_tp2": null,
+  "r_geteilt": null,
+  "gemeldet": false
  }
 ]
