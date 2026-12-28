@@ -20,7 +20,9 @@
   "ziele": 1,
   "r_tp2": -1.0,
   "r_geteilt": 0.3333333333333333,
-  "gemeldet": true
+  "gemeldet": true,
+  "r": -1.0,
+  "tp1_gemeldet": false
  },
  {
   "id": "BUY-20261228T0800",
@@ -42,7 +44,9 @@
   "ziele": 0,
   "r_tp2": null,
   "r_geteilt": null,
-  "gemeldet": false
+  "gemeldet": false,
+  "r": null,
+  "tp1_gemeldet": false
  },
  {
   "id": "BUY-20261228T0815",
@@ -65,6 +69,8 @@
   "ziele": 0,
   "r_tp2": null,
   "r_geteilt": null,
-  "gemeldet": false
+  "gemeldet": false,
+  "r": null,
+  "tp1_gemeldet": false
  }
 ]
