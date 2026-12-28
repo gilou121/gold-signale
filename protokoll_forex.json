@@ -17,6 +17,28 @@
    "Trendstärke ADX"
   ],
   "status": "offen",
+  "ziele": 1,
+  "r_tp2": null,
+  "r_geteilt": null,
+  "gemeldet": false
+ },
+ {
+  "id": "BUY-20261228T0800",
+  "symbol": "USD/JPY",
+  "seite": "BUY",
+  "zeit": "2026-12-28T08:00:00+00:00",
+  "unten": 162.54861,
+  "oben": 162.67354,
+  "sl": 162.19083,
+  "checks": [
+   "H4-Trend",
+   "Impuls + FVG",
+   "Strukturbruch",
+   "M15-Trend EMA50/200",
+   "EMA 9/21",
+   "Trendstärke ADX"
+  ],
+  "status": "wartet",
   "ziele": 0,
   "r_tp2": null,
   "r_geteilt": null,
