@@ -16,11 +16,11 @@
    "RSI",
    "Trendstärke ADX"
   ],
-  "status": "offen",
+  "status": "fertig",
   "ziele": 1,
-  "r_tp2": null,
+  "r_tp2": -1.0,
   "r_geteilt": 0.3333333333333333,
-  "gemeldet": false
+  "gemeldet": true
  },
  {
   "id": "BUY-20261228T0800",
