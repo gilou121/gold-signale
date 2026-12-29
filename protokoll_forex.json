@@ -66,11 +66,11 @@
    "London/New York"
   ],
   "status": "offen",
-  "ziele": 0,
+  "ziele": 1,
   "r_tp2": null,
   "r_geteilt": null,
   "gemeldet": false,
   "r": null,
-  "tp1_gemeldet": false
+  "tp1_gemeldet": true
  }
 ]
