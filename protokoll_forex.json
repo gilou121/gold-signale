@@ -65,9 +65,9 @@
    "RSI",
    "London/New York"
   ],
-  "status": "offen",
+  "status": "fertig",
   "ziele": 1,
-  "r_tp2": null,
+  "r_tp2": -1.0,
   "r_geteilt": 0.3333333333333333,
   "gemeldet": true,
   "r": 0.0,
