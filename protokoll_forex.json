@@ -72,5 +72,29 @@
   "gemeldet": true,
   "r": 0.0,
   "tp1_gemeldet": true
+ },
+ {
+  "id": "SELL-20261230T0730",
+  "symbol": "AUD/USD",
+  "seite": "SELL",
+  "zeit": "2026-12-30T07:30:00+00:00",
+  "unten": 0.64882,
+  "oben": 0.64903,
+  "sl": 0.64973,
+  "checks": [
+   "H4-Trend",
+   "Impuls + FVG",
+   "Strukturbruch",
+   "M15-Trend EMA50/200",
+   "EMA 9/21",
+   "RSI"
+  ],
+  "status": "wartet",
+  "ziele": 0,
+  "r": null,
+  "r_tp2": null,
+  "r_geteilt": null,
+  "tp1_gemeldet": false,
+  "gemeldet": false
  }
 ]
