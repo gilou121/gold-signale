@@ -66,11 +66,11 @@
    "Trendstärke ADX"
   ],
   "status": "offen",
-  "ziele": 1,
-  "r_tp2": null,
+  "ziele": 2,
+  "r_tp2": 2.0,
   "r_geteilt": null,
-  "gemeldet": false,
-  "r": null,
+  "gemeldet": true,
+  "r": 2.0,
   "tp1_gemeldet": true
  }
 ]
