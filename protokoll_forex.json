@@ -96,5 +96,29 @@
   "r_geteilt": null,
   "tp1_gemeldet": false,
   "gemeldet": true
+ },
+ {
+  "id": "BUY-20261231T0745",
+  "symbol": "USD/CHF",
+  "seite": "BUY",
+  "zeit": "2026-12-31T07:45:00+00:00",
+  "unten": 0.87057,
+  "oben": 0.87087,
+  "sl": 0.86965,
+  "checks": [
+   "H4-Trend",
+   "Impuls + FVG",
+   "Strukturbruch",
+   "M15-Trend EMA50/200",
+   "EMA 9/21",
+   "Trendstärke ADX"
+  ],
+  "status": "wartet",
+  "ziele": 0,
+  "r": null,
+  "r_tp2": null,
+  "r_geteilt": null,
+  "tp1_gemeldet": false,
+  "gemeldet": false
  }
 ]
