@@ -89,12 +89,12 @@
    "EMA 9/21",
    "RSI"
   ],
-  "status": "wartet",
+  "status": "abgelaufen",
   "ziele": 0,
   "r": null,
   "r_tp2": null,
   "r_geteilt": null,
   "tp1_gemeldet": false,
-  "gemeldet": false
+  "gemeldet": true
  }
 ]
