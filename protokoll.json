@@ -92,12 +92,12 @@
    "London/New York",
    "Premium"
   ],
-  "status": "offen",
+  "status": "fertig",
   "ziele": 0,
-  "r": null,
-  "r_tp2": null,
-  "r_geteilt": null,
+  "r": -1.0,
+  "r_tp2": -1.0,
+  "r_geteilt": -1.0,
   "tp1_gemeldet": false,
-  "gemeldet": false
+  "gemeldet": true
  }
 ]
