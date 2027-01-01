@@ -15,16 +15,16 @@ import daten
 import protokoll
 import signal_bot as bot
 from maerkte import BOTS, GOLD
-from strategie import H4, M15, Kerze, Regeln, analysiere, markt_offen, trend_je_m15
+from strategie import H4, M15, Kerze, Regeln, analysiere, h4_trend, markt_offen, trend_je_m15
 
 FX = {m.broker: m for m in BOTS["forex"].maerkte}
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
-def h4_reihe(richtung=1, n=450):
+def h4_reihe(richtung=1, n=1600):
     start = T0 - n * H4
     return [Kerze(start + i * H4, p, p + 2, p - 2, p + richtung)
-            for i in range(n) for p in [4000 + richtung * i]]
+            for i in range(n) for p in [9000 + richtung * i]]
 
 
 def reihe(werte):
@@ -33,7 +33,7 @@ def reihe(werte):
 
 def beispiel(richtung=1, danach=()):
     """30 ruhige Kerzen, Impuls mit Strukturbruch und FVG 100.5 bis 102.5, dann Rücklauf."""
-    w = [(100, 101, 99, 100)] * 30
+    w = [(100, 100.2, 99.8, 100)] * 30
     w += [(100, 100.5, 98, 100),
           (100, 105, 100, 105),
           (105, 107, 102.5, 106),   # 32 Setup
@@ -61,7 +61,7 @@ class Strategie(unittest.TestCase):
         faelle = [([(103, 103, 90, 95)], -1, -1, -1),
                   ([(103, 106, 102, 105), (105, 105, 101, 102), (102, 102, 90, 95)], 1 / 3, -1, 0),
                   # zurück, bevor der SL verschoben ist: zum Marktpreis raus
-                  ([(103, 106, 100, 101), (101, 101, 100, 100), (99.5, 100, 90, 95)], 1 / 3, -1, -0.5),
+                  ([(103, 106, 100, 101), (101, 101, 100, 100), (99.5, 100, 90, 95)], 1 / 3, -1, -0.55),
                   ([(103, 106, 102, 105), (105, 105, 90, 95)], 1 / 3, -1, -1),
                   ([(103, 106, 102, 105), (105, 107, 104, 106), (106, 110, 103, 109), (105, 105, 101, 102)], 1, 2, 2),
                   ([(103, 110, 102, 109), (105, 105, 101, 102)], 1, 2, 2),
@@ -85,10 +85,29 @@ class Strategie(unittest.TestCase):
         self.assertEqual(analysiere(k, h4_reihe()), [])
         self.assertEqual(len(analysiere(k, h4_reihe(), Regeln(bruch_noetig=False))), 1)
 
+    def test_jahres_und_monatstrend(self):
+        r = Regeln()
+        self.assertEqual(h4_trend(h4_reihe(), r)[-1], 1)
+        self.assertEqual(h4_trend(h4_reihe(-1), r)[-1], -1)
+        self.assertEqual(h4_trend(h4_reihe(n=1500), r)[-1], 0)  # zu kurz: nichts tun
+        for zurueck in (r.trend_jahr, r.trend_monat):  # damals höher als heute: kein Buy
+            h4 = h4_reihe()
+            i = len(h4) - 1 - zurueck
+            h4[i] = Kerze(h4[i].zeit, *[h4[-1].c + 1] * 4)
+            self.assertEqual(h4_trend(h4, r)[-1], 0)
+
+    def test_sl_mindestabstand(self):
+        for r in (1, -1):
+            normal, = analysiere(beispiel(r), h4_reihe(r))
+            weit, = analysiere(beispiel(r), h4_reihe(r), Regeln(sl_min_atr=10))
+            self.assertEqual(normal.einstieg, weit.einstieg)
+            self.assertGreater(weit.risiko, normal.risiko * 2)
+            self.assertLess((weit.sl - weit.einstieg) * r, 0)
+
     def test_sweep(self):
         k = beispiel()
         self.assertTrue(dict(analysiere(k, h4_reihe())[0].pruefungen)["Liquidity Sweep"])
-        k[30] = Kerze(k[30].zeit, 100, 100.5, 99.5, 100)
+        k[30] = Kerze(k[30].zeit, 100, 100.5, 99.9, 100)
         self.assertFalse(dict(analysiere(k, h4_reihe())[0].pruefungen)["Liquidity Sweep"])
         self.assertEqual(analysiere(k, h4_reihe(), Regeln(sweep_noetig=True)), [])
 
@@ -102,7 +121,7 @@ class Strategie(unittest.TestCase):
         h4 = h4_reihe()
         letzte = h4[-1].zeit + H4
         # eine riesige Gegenkerze, die während der M15-Kerzen noch läuft
-        h4.append(Kerze(letzte, 4450, 4450, 1, 1))
+        h4.append(Kerze(letzte, 9000, 9000, 1, 1))
         k = [Kerze(letzte + i * M15, 1, 1, 1, 1) for i in range(17)]
         self.assertEqual(trend_je_m15(k, h4, Regeln()), [1] * 16 + [-1])
 
@@ -218,7 +237,7 @@ class Bot(unittest.TestCase):
 
     def lang(self, k):
         k = k or beispiel()
-        davor = [Kerze(T0 - i * M15, 100, 101, 99, 100) for i in range(100, 0, -1)]
+        davor = [Kerze(T0 - i * M15, 100, 100.2, 99.8, 100) for i in range(100, 0, -1)]
         return [x for x in davor + k]
 
     def test_setup_nur_einmal(self):

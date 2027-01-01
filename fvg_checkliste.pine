@@ -1,12 +1,13 @@
 //@version=5
 // Gleiche Regeln wie strategie.py. Auf den 15-Minuten-Chart von XAUUSD legen.
-indicator("FVG Checkliste", overlay = true, max_boxes_count = 200, max_labels_count = 200)
+indicator("FVG Checkliste", overlay = true, max_bars_back = 1600, max_boxes_count = 200, max_labels_count = 200)
 
 impulsAtr = input.float(1.5, "Impulskerze mindestens (ATR)", step = 0.1)
 fvgAtr    = input.float(0.3, "FVG mindestens (ATR)", step = 0.1)
 bruch     = input.int(20, "Strukturbruch: Extrem der letzten X Kerzen", minval = 2)
 slKerzen  = input.int(13, "SL hinter dem Extrem der letzten X Kerzen", minval = 3)
 slPuffer  = input.float(0.1, "SL-Puffer (ATR)", step = 0.05)
+slMin     = input.float(3.0, "SL-Abstand mindestens (ATR)", step = 0.5)
 maxAlter  = input.int(60, "Order gültig für X Kerzen", minval = 1)
 
 type Zone
@@ -20,7 +21,9 @@ type Zone
 h4Trend() =>
     s = ta.ema(close, 50)
     l = ta.ema(close, 200)
-    close > s and s > l ? 1 : close < s and s < l ? -1 : 0
+    hoch = math.max(close[1500], close[126])
+    tief = math.min(close[1500], close[126])
+    close > s and s > l and close > hoch ? 1 : close < s and s < l and close < tief ? -1 : 0
 
 trendRoh = request.security(syminfo.tickerid, "240", h4Trend()[1], lookahead = barmerge.lookahead_on)
 trend    = nz(trendRoh)
@@ -72,7 +75,7 @@ if barstate.isconfirmed
             kasten = box.new(bar_index - 2, oben, bar_index, unten, border_color = farbe, bgcolor = color.new(farbe, 80))
             array.push(zonen, Zone.new(setupLong, bar_index, unten, oben, kasten))
             entry  = (unten + oben) / 2
-            sl     = setupLong ? slLong : slShort
+            sl     = setupLong ? math.min(slLong, entry - slMin * atrWert) : math.max(slShort, entry + slMin * atrWert)
             risiko = entry - sl
             txt = (setupLong ? "BUY" : "SELL") + " Setup\nEntry Zone: " + preis(unten) + " - " + preis(oben) + "\nLimit: " + preis(entry) + "\nSL: " + preis(sl) + "\nTP1: " + preis(entry + risiko) + "\nTP2: " + preis(entry + 2 * risiko) + "\nTP3: " + preis(entry + 3 * risiko)
             label.new(bar_index, setupLong ? high : low, txt, style = setupLong ? label.style_label_down : label.style_label_up, color = color.new(farbe, 30), textcolor = color.white, size = size.small)

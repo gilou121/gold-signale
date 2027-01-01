@@ -9,20 +9,20 @@ Prüft XAU/USD etwa alle 15 Minuten gegen eine feste Checkliste und meldet Treff
 
 Ein Signal kommt nur, wenn alle vier Punkte erfüllt sind (Sell jeweils umgekehrt):
 
-1. **H4-Trend:** Kurs > EMA50 > EMA200.
+1. **Trend:** H4-Kurs > EMA50 > EMA200 und höher als vor einem Monat und vor einem Jahr.
 2. **Impulskerze:** mindestens 1.5 ATR, Schluss in Trendrichtung.
 3. **FVG:** Lücke von mindestens 0.3 ATR. Sie ist die Entry-Zone.
 4. **Strukturbruch:** Schluss über dem Hoch der 20 Kerzen vor dem Impuls.
 
 - **Entry:** Limit-Order in der Mitte der Zone, gültig für 60 Kerzen (15 Handelsstunden)
-- **SL:** hinter dem Extrem der letzten 13 Kerzen
+- **SL:** hinter dem Extrem der letzten 13 Kerzen, mindestens 3 ATR vom Entry entfernt
 - **TP1, TP2, TP3:** 1, 2 und 3 mal der SL-Abstand
 - **Nach TP1:** SL auf den Entry ziehen. Der Bot schickt dafür eine Nachricht.
 - **Nur ein Signal pro Richtung:** Solange eines läuft oder wartet, kommt kein zweites. Bei Währungen
   zählt die Dollar-Richtung über alle Paare.
 
-Die letzten beiden Regeln senken im Backtest über 4 Jahre die vollen Stop-Losses bei Gold von 11 auf
-4 pro Monat und bei Währungen von 40 auf 9. Der Gewinn pro Trade wird dadurch nicht besser.
+Mit Jahrestrend, SL-Mindestabstand und den letzten beiden Regeln sinken die vollen Stop-Losses im
+Backtest über 4 Jahre bei Gold von 11 auf etwa 3 pro Monat und bei Währungen von 40 auf 6.
 
 Sweep, M15-Trend, EMA 9/21, RSI, ADX, Handelszeit und Discount/Premium werden geprüft und
 angezeigt, entscheiden aber nicht mit: Über 4 Jahre haben sie die Ergebnisse nicht verbessert.
@@ -46,7 +46,7 @@ Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
 Gleiche Regeln für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigenem Spread,
 Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bis 22 Uhr Zürich).
 
-**Im Backtest über 4 Jahre war er im Minus.** Seine Signale sind nur fürs Demokonto.
+**Im Backtest über 4 Jahre kam er nur auf etwa null.** Seine Signale sind nur fürs Demokonto.
 
 - **Wecker:** Der Job „Forex-Scan“ auf cron-job.org startet ihn Montag bis Freitag alle 15 Minuten.
 - **Anhalten:** Actions → Forex-Scan → ⋯ → Disable workflow

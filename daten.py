@@ -86,8 +86,8 @@ def lese_kerzen(werte: list) -> List[Kerze]:
 
 
 def h4_kerzen(symbol: str, jetzt: datetime, merken: bool) -> List[Kerze]:
-    """1000 H4-Kerzen. Mit merken wird erst neu geladen, wenn eine H4-Kerze fertig wurde."""
-    datei = CACHE / (symbol.replace("/", "") + "_h4.json")
+    """2500 H4-Kerzen, das reicht für den Jahrestrend. Mit merken wird erst neu geladen, wenn eine H4-Kerze fertig wurde."""
+    datei = CACHE / (symbol.replace("/", "") + "_h4_lang.json")
     if merken:
         try:
             k = lese_kerzen(json.loads(datei.read_text()))
@@ -96,7 +96,7 @@ def h4_kerzen(symbol: str, jetzt: datetime, merken: bool) -> List[Kerze]:
                 return k
         except (OSError, ValueError, KeyError, TypeError):
             pass
-    k = kerzen(symbol, "4h", 1000)
+    k = kerzen(symbol, "4h", 2500)
     if merken:
         CACHE.mkdir(exist_ok=True)
         datei.write_text(json.dumps([

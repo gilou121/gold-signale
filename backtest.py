@@ -120,8 +120,8 @@ def main():
     alle = []
     try:
         for m in art.maerkte:
-            # H4 braucht Vorlauf für die EMA200
-            h4 = nur_handelszeit(lade(m.symbol, "4h", ab - timedelta(days=130)), 16, m.pause)
+            # H4 braucht Vorlauf für den Jahrestrend
+            h4 = nur_handelszeit(lade(m.symbol, "4h", ab - timedelta(days=400)), 16, m.pause)
             m15 = nur_handelszeit(lade(m.symbol, "15min", ab), 1, m.pause)
             alle += rechne(m, art, m15, h4, jetzt)
     except DatenFehler as e:

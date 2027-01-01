@@ -19,6 +19,8 @@ class Regeln:
     ema_schnell: int = 50
     ema_langsam: int = 200
     ema_vorlauf: int = 400       # so viele H4-Kerzen, bis die EMA200 verlässlich ist
+    trend_jahr: int = 1500       # Kurs muss auch gegenüber vor so vielen H4-Kerzen passen
+    trend_monat: int = 126
     impuls_atr: float = 1.5      # Mindestlänge der Impulskerze (Hoch bis Tief)
     fvg_atr: float = 0.3         # Mindesthöhe der Lücke
     bruch_kerzen: int = 20       # Schluss muss über/unter dem Extrem dieser Kerzen liegen
@@ -28,6 +30,7 @@ class Regeln:
     sweep_noetig: bool = False   # im Test über 4 Jahre ohne Nutzen, darum nur Info
     sl_kerzen: int = 13          # SL hinter dem Extrem dieser Kerzen
     sl_puffer_atr: float = 0.1
+    sl_min_atr: float = 3.0      # näher am Entry wird der SL zu oft vom Rauschen getroffen
     max_alter: int = 60          # Order verfällt nach so vielen Kerzen (15 Stunden)
 
 
@@ -121,10 +124,12 @@ def h4_trend(h4: List[Kerze], r: Regeln) -> List[int]:
     s, l = ema(schluss, r.ema_schnell), ema(schluss, r.ema_langsam)
     aus = []
     for i, c in enumerate(schluss):
-        if i < r.ema_vorlauf:
+        if i < max(r.ema_vorlauf, r.trend_jahr, r.trend_monat):
             aus.append(0)
-        else:
-            aus.append(1 if c > s[i] > l[i] else -1 if c < s[i] < l[i] else 0)
+            continue
+        jahr, monat = schluss[i - r.trend_jahr], schluss[i - r.trend_monat]
+        aus.append(1 if c > s[i] > l[i] and c > max(jahr, monat) else
+                   -1 if c < s[i] < l[i] and c < min(jahr, monat) else 0)
     return aus
 
 
@@ -203,11 +208,14 @@ class Analyse:
         puffer = r.sl_puffer_atr * self.atr[i]
         sl = min(x.l for x in nah) - puffer if kauf else max(x.h for x in nah) + puffer
         s = 1 if kauf else -1
+        einstieg = (unten + oben) / 2
+        sl = einstieg - s * max((einstieg - sl) * s, r.sl_min_atr * self.atr[i])
         tag = k[max(0, i - 96):i + 1]
         tagesmitte = (max(x.h for x in tag) + min(x.l for x in tag)) / 2
         kraft = self.rsi[i] if kauf else 100 - self.rsi[i]
         return Setup("BUY" if kauf else "SELL", i, k[i].zeit + M15, unten, oben, sl, [
             ("H4-Trend", True),
+            ("Monats- und Jahrestrend", True),
             ("Impuls + FVG", True),
             ("Strukturbruch", bruch),
             ("Liquidity Sweep", sweep),
@@ -217,7 +225,7 @@ class Analyse:
             ("Trendstärke ADX", self.adx[i] >= 20),
             ("London/New York", 3 <= k[i].zeit.astimezone(NEW_YORK).hour < 16),
             ("Discount" if kauf else "Premium",
-             ((unten + oben) / 2 - tagesmitte) * s < 0),
+             (einstieg - tagesmitte) * s < 0),
         ])
 
 

@@ -203,7 +203,7 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
                 for e in buch)
     m15 = nur_handelszeit(kerzen(m.symbol, "15min", 5000 if lange else 1000), 1, m.pause)
     h4 = nur_handelszeit(h4_kerzen(m.symbol, jetzt, art.h4_merken), 16, m.pause)
-    if len(m15) < 100 or len(h4) <= regeln.ema_vorlauf:
+    if len(m15) < 100 or len(h4) <= regeln.trend_jahr:
         raise DatenFehler(f"Zu wenig Kursdaten (M15: {len(m15)}, H4: {len(h4)})")
     fertig = [x for x in m15 if x.zeit + M15 <= jetzt]
     setups = analysiere(fertig, h4, regeln)

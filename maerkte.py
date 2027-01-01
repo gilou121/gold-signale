@@ -51,12 +51,12 @@ class BotArt:
 
 
 BOTS = {
-    "gold": BotArt("Gold", (GOLD,), "", (28, 26, 46), 0.07),
+    "gold": BotArt("Gold", (GOLD,), "", (33, 23, 44), 0.19),
     # USD/CNY fehlt mit Absicht: IC Markets führt es nicht (nur USDCNH).
     "forex": BotArt("Forex", (
         _paar("EUR/USD", 1.0), _paar("USD/JPY", 1.2, 3), _paar("GBP/USD", 1.3),
         _paar("USD/CHF", 1.5), _paar("USD/CAD", 1.5), _paar("AUD/USD", 1.2),
-    ), "_forex", (26, 21, 53), -0.08, stunden_ny=(2, 16), h4_merken=True,
-        hinweis="🧪 <b>TESTBETRIEB:</b> Diese Regeln waren bei Währungen im Backtest "
-                "im Minus. Nur Demokonto."),
+    ), "_forex", (28, 22, 50), 0.01, stunden_ny=(2, 16), h4_merken=True,
+        hinweis="🧪 <b>TESTBETRIEB:</b> Bei Währungen brachten diese Regeln im "
+                "Backtest keinen Gewinn. Nur Demokonto."),
 }
