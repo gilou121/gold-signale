@@ -106,6 +106,10 @@ def bericht(titel, setups) -> str:
             z.einstieg for n, z in reversed(fertig) if n == m)
         aus.append(f"- {m.broker}: mittlerer SL-Abstand {m.abstand(a)} = "
                    f"{m.usd(a, kurs):.2f} USD bei 0.01 Lot, Spread {m.spread:g}")
+    aus += ["", "## Letzte Signale", "", "| Zeit (UTC) | | Ergebnis |", "|---|---|---|"]
+    for m, z in setups[-15:]:
+        stand = z.status if z.r_schutz is None else f"{z.r_schutz:+.1f} R"
+        aus.append(f"| {z.zeit:%d.%m. %H:%M} | {m.broker} {z.seite} | {stand} |")
     return "\n".join(aus + ["", "Ohne Swap und Slippage. Nachrichten sind nicht "
                             "herausgefiltert. 1 R = der Betrag, den du pro Trade riskierst."])
 

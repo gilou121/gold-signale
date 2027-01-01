@@ -243,7 +243,8 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
 
     trend = {1: "aufwärts, nur Buy", -1: "abwärts, nur Sell", 0: "unklar, nichts tun"}
     letzter = h4_trend([x for x in h4 if x.zeit + H4 <= jetzt], regeln)[-1]
-    return f"{m.broker}: {kurs:.{m.stellen}f} (H4 {trend[letzter]})", wartend
+    print(f"{m.broker}: Trend {trend[letzter]}")
+    return f"{m.broker}: {kurs:.{m.stellen}f} (Trend {trend[letzter]})", wartend
 
 
 def lauf(art: BotArt, test: bool, state: dict, buch: list, jetzt: datetime) -> None:
