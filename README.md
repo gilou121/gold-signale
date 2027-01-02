@@ -14,7 +14,8 @@ Prüft XAU/USD etwa alle 15 Minuten gegen eine feste Checkliste und meldet Treff
 - **SL:** 4 ATR (15 Minuten)
 
 Im Backtest Dezember 2022 bis Dezember 2026: 407 Trades, 34 % TP2, 23 % ohne Verlust, 43 % SL, im
-Schnitt +0.23 R. Zufällige Einstiege im gleichen Trend kamen auf +0.06 R. Der Zeitraum war
+Schnitt +0.23 R. Bekannte YouTube-Setups (ICT Silver Bullet,
+TJR-Sweep, NY-Eröffnung) kamen im selben Zeitraum auf etwa null. Zufällige Einstiege im gleichen Trend kamen auf +0.06 R. Der Zeitraum war
 ein Goldanstieg; in längeren Seitwärtsphasen (2012 bis 2019) brachte die Idee auf Tageskerzen nichts.
 
 ## Regeln für Währungen: FVG-Checkliste
@@ -64,6 +65,20 @@ Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bi
 - **Anhalten:** Actions → Forex-Scan → ⋯ → Disable workflow
 - **Testnachricht:** Actions → Forex-Scan → Run workflow
 
+## Dritter Bot: S&P 500 (US500)
+
+Kauft kurze Rückschläge im Aufwärtstrend, eine bekannte Regel von Larry Connors:
+
+1. **Trend:** Tagesschluss über der 200-Tage-Linie.
+2. **Rückschlag:** RSI(2) unter 10.
+
+- **Entry:** zur US-Eröffnung (meist 15:30 Uhr in Zürich)
+- **Ausstieg:** Schluss über der 5-Tage-Linie, spätestens nach 15 Börsentagen. Der Bot meldet sich.
+- **SL:** 4 Tages-ATR unter dem Einstieg
+
+Im Backtest 1993 bis 2026 mit Spread und Übernachtkosten: 271 Trades, 72 % im Plus, 5 % SL, im Schnitt
++0.43 % pro Trade, grösster Rückgang 8 %. Etwa 8 Signale pro Jahr. Er läuft im Gold-Scan mit.
+
 ## Einstellungen
 
 Settings → Secrets and variables → Actions
@@ -89,4 +104,4 @@ Am einfachsten im Browser am Computer. Der Indikator erscheint danach auch in de
 
 ## Dateien
 
-`strategie.py` Regeln · `maerkte.py` Märkte · `daten.py` Kurse und Kalender · `signal_bot.py` Meldungen · `protokoll.py` Erfolgskontrolle · `backtest.py` Auswertung · `tests/` Prüfungen
+`strategie.py` Regeln · `maerkte.py` Märkte · `daten.py` Kurse und Kalender · `signal_bot.py` Meldungen · `protokoll.py` Erfolgskontrolle · `index_bot.py` S&P 500 · `backtest.py` Auswertung · `tests/` Prüfungen

@@ -9,7 +9,7 @@ on:
       bot:
         description: "Welcher Bot"
         type: choice
-        options: [gold, forex]
+        options: [gold, forex, index]
         default: gold
 
 permissions:
@@ -26,4 +26,9 @@ jobs:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           MONATE: ${{ inputs.monate }}
           BOT: ${{ inputs.bot }}
-        run: python3 backtest.py --bot "$BOT" --monate "$MONATE"
+        run: |
+          if [ "$BOT" = "index" ]; then
+            python3 index_bot.py --backtest
+          else
+            python3 backtest.py --bot "$BOT" --monate "$MONATE"
+          fi
