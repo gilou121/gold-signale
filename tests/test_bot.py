@@ -250,7 +250,7 @@ class Bot(unittest.TestCase):
         a = self.lauf(T0 + 33 * M15 + timedelta(minutes=2), state)
         self.assertEqual(len(a), 1)
         self.assertIn("BUY Setup Alert", a[0])
-        self.assertNotIn("TESTBETRIEB", a[0])
+        self.assertNotIn("Neue Regeln", a[0])
         self.assertIn("Entry Zone: <b>100.5 - 102.5", a[0])
         self.assertIn("Limit-Order: <b>101.5", a[0])
         self.assertNotIn("Minuten alt", a[0])
@@ -330,7 +330,7 @@ class Bot(unittest.TestCase):
         # Alle sechs haben ein Buy, aber je Dollar-Richtung kommt nur eines durch
         self.assertEqual([e["symbol"] for e in buch], ["EUR/USD", "USD/JPY"])
         self.assertEqual(len(n), 2)
-        self.assertTrue(all("TESTBETRIEB" in x for x in n))
+        self.assertTrue(all("Neue Regeln" in x for x in n))
         self.assertEqual(self.lauf(T0 + 33 * M15, state, beispiel()[:33], buch, "forex"), [])
         ende = beispiel(danach=[(103, 120, 102, 119)])
         n = self.lauf(T0 + 36 * M15, state, ende, buch, "forex")
@@ -413,7 +413,7 @@ class Bot(unittest.TestCase):
             bot.lauf(BOTS["forex"], False, {"gemeldet": {}}, buch, ende + timedelta(minutes=5))
         self.assertEqual([e["symbol"] for e in buch], ["USD/JPY"])
         self.assertIn("jetzt zum Marktpreis", raus[0])
-        self.assertIn("TESTBETRIEB", raus[0])
+        self.assertIn("Neue Regeln", raus[0])
 
     def test_alte_paare_bleiben_lesbar(self):
         for e in protokoll.lade(BOTS["forex"]):

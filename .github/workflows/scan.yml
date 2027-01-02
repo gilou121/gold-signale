@@ -57,10 +57,24 @@ jobs:
             python3 index_bot.py
           fi
 
+      - name: Nasdaq prüfen
+        if: always()
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KONTO_USD: ${{ secrets.KONTO_USD }}
+          TESTLAUF: ${{ inputs.test }}
+        run: |
+          if [ "$TESTLAUF" = "true" ]; then
+            python3 nasdaq_bot.py --test
+          else
+            python3 nasdaq_bot.py
+          fi
+
       - name: Gemeldete Signale merken
         if: always()
         run: |
-          git add state.json protokoll.json state_index.json
+          git add state.json protokoll.json state_index.json state_nasdaq.json
           git diff --cached --quiet && exit 0
           git config user.name "gold-scan"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -71,6 +71,6 @@ BOTS = {
     "forex": BotArt("Forex", (_paar("USD/JPY", 1.2, 3), _paar("EUR/JPY", 1.6, 3)),
                     "_forex", (29, 27, 44), 0.12, stunden_ny=(2, 16), h4_merken=True,
                     regeln=Regeln(fvg=False, ausbruch=True, ausbruch_sl_atr=6.0, nur_kauf=True),
-                    hinweis="🧪 <b>TESTBETRIEB:</b> neue Regeln seit Januar 2027. "
-                            "Zuerst auf dem Demokonto handeln."),
+                    hinweis="🆕 <b>Neue Regeln</b> seit Januar 2027, live noch nicht bewiesen. "
+                            "Höchstens 0.01 Lot."),
 }
