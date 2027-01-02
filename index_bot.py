@@ -161,7 +161,7 @@ def lauf(s: dict, jetzt: datetime, test: bool) -> None:
     l = Lage([x for x in kerzen("SPY", "1day", 600) if x.zeit.date() < heute])
     if len(l.k) < 400 or heute - l.k[-1].zeit.date() > timedelta(days=5):
         raise DatenFehler("S&P-Kurse fehlen oder sind veraltet")
-    print(f"S&P 500 (SPY) {l.k[-1].zeit:%d.%m.}: {l.c[-1]:.2f}, 200-Tage-Linie "
+    print(f"SPY {l.k[-1].zeit:%d.%m.}: {l.c[-1]:.2f}, 200-Tage-Linie "
           f"{l.schnitt(len(l.k) - 1, 200):.2f}, RSI(2) {l.rsi[-1]:.0f}")
     if dran:
         neu = json.loads(json.dumps(s))  # erst nach dem Senden übernehmen
