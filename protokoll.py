@@ -7,10 +7,11 @@ from datetime import datetime, timedelta
 from math import sqrt
 from pathlib import Path
 
-from maerkte import BOTS, GOLD, BotArt, Markt
+from maerkte import BOTS, FRUEHER, GOLD, BotArt, Markt
 from strategie import M15, Regeln, Setup, verfolge
 
-MAERKTE = {m.symbol: m for art in BOTS.values() for m in art.maerkte}
+MAERKTE = {m.symbol: m for m in FRUEHER + tuple(
+    m for art in BOTS.values() for m in art.maerkte)}
 
 
 def datei(art: BotArt) -> Path:

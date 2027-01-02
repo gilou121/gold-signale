@@ -4,6 +4,9 @@ from typing import Optional, Tuple
 
 from strategie import Regeln
 
+# Zum Umrechnen von Yen in Dollar. Der Bot trägt den aktuellen Kurs ein, sobald er ihn hat.
+USD_KURS = {"JPY": 160.0}
+
 
 @dataclass(frozen=True)
 class Markt:
@@ -20,13 +23,17 @@ class Markt:
         if self.pip is None:
             return abstand  # 0.01 Lot = 1 Unze
         wert = abstand * 1000  # 0.01 Lot = 1000 Einheiten der ersten Währung
-        return wert if self.symbol.endswith("/USD") else wert / kurs
+        if self.symbol.endswith("/USD"):
+            return wert
+        if not self.symbol.startswith("USD/"):  # EUR/JPY: der Kurs selbst gäbe Euro statt Dollar
+            kurs = USD_KURS[self.waehrungen[1]]
+        return wert / kurs
 
     def abstand(self, a: float) -> str:
         return f"{a:.1f} USD" if self.pip is None else f"{a / self.pip:.0f} Pips"
 
     def dollar(self, seite: str) -> int:
-        """+1 = setzt auf steigenden Dollar, -1 = auf fallenden."""
+        """+1 = setzt auf steigenden Dollar, -1 = auf fallenden. Bei EUR/JPY zählt es wie USD/JPY."""
         kauf = 1 if seite == "BUY" else -1
         return -kauf if self.symbol.endswith("/USD") else kauf
 
@@ -38,6 +45,9 @@ def _paar(symbol, spread_pips, stellen=5):
 
 
 GOLD = Markt("XAU/USD", "XAUUSD", 1, 0.30, ("USD",), pause=True)
+# Bis Januar 2027 im Forex-Bot, bleiben hier für die alten Einträge im Protokoll
+FRUEHER = (_paar("EUR/USD", 1.0), _paar("GBP/USD", 1.3), _paar("USD/CHF", 1.5),
+           _paar("USD/CAD", 1.5), _paar("AUD/USD", 1.2))
 
 
 @dataclass(frozen=True)
@@ -54,13 +64,13 @@ class BotArt:
 
 
 BOTS = {
-    "gold": BotArt("Gold", (GOLD,), "", (34, 23, 43), 0.23,
+    "gold": BotArt("Gold", (GOLD,), "", (30, 23, 46), 0.09,
                    regeln=Regeln(fvg=False, ausbruch=True)),
-    # USD/CNY fehlt mit Absicht: IC Markets führt es nicht (nur USDCNH).
-    "forex": BotArt("Forex", (
-        _paar("EUR/USD", 1.0), _paar("USD/JPY", 1.2, 3), _paar("GBP/USD", 1.3),
-        _paar("USD/CHF", 1.5), _paar("USD/CAD", 1.5), _paar("AUD/USD", 1.2),
-    ), "_forex", (28, 22, 50), 0.01, stunden_ny=(2, 16), h4_merken=True,
-        hinweis="🧪 <b>TESTBETRIEB:</b> Bei Währungen brachten diese Regeln im "
-                "Backtest keinen Gewinn. Nur Demokonto."),
+    # Nur Käufe: Verkäufe verloren im Test und kosten beim Yen jede Nacht Zinsen.
+    # USD/JPY steht vorn, weil sein Kurs EUR/JPY in Dollar umrechnet.
+    "forex": BotArt("Forex", (_paar("USD/JPY", 1.2, 3), _paar("EUR/JPY", 1.6, 3)),
+                    "_forex", (29, 27, 44), 0.12, stunden_ny=(2, 16), h4_merken=True,
+                    regeln=Regeln(fvg=False, ausbruch=True, ausbruch_sl_atr=6.0, nur_kauf=True),
+                    hinweis="🧪 <b>TESTBETRIEB:</b> neue Regeln seit Januar 2027. "
+                            "Zuerst auf dem Demokonto handeln."),
 }

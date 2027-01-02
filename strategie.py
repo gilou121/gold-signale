@@ -35,6 +35,7 @@ class Regeln:
     ausbruch: bool = False       # andere Strategie, für Gold besser, für Währungen nicht
     ausbruch_kerzen: int = 220   # 55 Handelsstunden
     ausbruch_sl_atr: float = 4.0
+    nur_kauf: bool = False       # Verkäufe auslassen
     max_alter: int = 60          # Order verfällt nach so vielen Kerzen (15 Stunden)
 
 
@@ -246,6 +247,8 @@ class Analyse:
         if i < r.ausbruch_kerzen or not self.jahr[i]:
             return None
         s, c = self.jahr[i], k[i].c
+        if r.nur_kauf and s < 0:
+            return None
         davor = k[i - r.ausbruch_kerzen:i]
         if not (c > max(x.h for x in davor) if s > 0 else c < min(x.l for x in davor)):
             return None

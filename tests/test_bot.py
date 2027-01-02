@@ -15,11 +15,14 @@ import backtest
 import daten
 import protokoll
 import signal_bot as bot
-from maerkte import BOTS, GOLD
+from maerkte import BOTS, FRUEHER, GOLD, USD_KURS
 from strategie import H4, M15, Kerze, Regeln, analysiere, h4_trend, markt_offen, je_m15
 
 GOLD_FVG = dataclasses.replace(BOTS["gold"], regeln=Regeln())  # Ablauf mit der FVG-Strategie prüfen
-FX = {m.broker: m for m in BOTS["forex"].maerkte}
+FX = {m.broker: m for m in BOTS["forex"].maerkte + FRUEHER}
+# Ablauf mit vielen Paaren prüfen, unabhängig davon, welche der Bot gerade nutzt
+FOREX_FVG = dataclasses.replace(BOTS["forex"], regeln=Regeln(), maerkte=tuple(
+    FX[n] for n in ("EURUSD", "USDJPY", "GBPUSD", "USDCHF", "USDCAD", "AUDUSD")))
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
@@ -234,7 +237,7 @@ class Bot(unittest.TestCase):
              mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
              mock.patch.object(bot, "sende", gesendet.append), \
              mock.patch("builtins.print"):
-            bot.lauf(GOLD_FVG if art == "gold" else BOTS[art], False, state, [] if buch is None else buch, jetzt)
+            bot.lauf(GOLD_FVG if art == "gold" else FOREX_FVG, False, state, [] if buch is None else buch, jetzt)
         return gesendet
 
     def lang(self, k):
@@ -333,7 +336,7 @@ class Bot(unittest.TestCase):
         n = self.lauf(T0 + 36 * M15, state, ende, buch, "forex")
         self.assertEqual(len(n), 2)  # und die ausgelassenen kommen nicht verspätet
         self.assertTrue(all("aufgegangen" in x for x in n))
-        self.assertIn("USDJPY: 1x TP2", protokoll.wochenbericht(buch, T0, BOTS["forex"]))
+        self.assertIn("USDJPY: 1x TP2", protokoll.wochenbericht(buch, T0, FOREX_FVG))
 
     def test_forex_nur_in_handelsstunden(self):
         z, = analysiere(beispiel(), h4_reihe())
@@ -354,7 +357,7 @@ class Bot(unittest.TestCase):
              mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
              mock.patch.object(bot, "sende", raus.append), mock.patch("builtins.print"):
             with self.assertRaisesRegex(daten.DatenFehler, "EURUSD: weg"):
-                bot.lauf(BOTS["forex"], False, {"gemeldet": {}}, [], T0 + 33 * M15)
+                bot.lauf(FOREX_FVG, False, {"gemeldet": {}}, [], T0 + 33 * M15)
         self.assertEqual(len(raus), 2)  # USDJPY und GBPUSD
 
     def test_pips_und_dollar(self):
@@ -362,6 +365,8 @@ class Bot(unittest.TestCase):
         self.assertAlmostEqual(FX["USDJPY"].usd(0.20, 160), 1.25)
         self.assertEqual(FX["USDJPY"].abstand(0.20), "20 Pips")
         self.assertEqual(GOLD.usd(12, 3600), 12)
+        with mock.patch.dict(USD_KURS, {"JPY": 150.0}):
+            self.assertAlmostEqual(FX["EURJPY"].usd(0.75, 180), 5)  # durch USD/JPY, nicht EUR/JPY
 
     def ausbruch_kerzen(self, richtung=1, danach=()):
         w = [(100, 100.2, 99.8, 100)] * 230 + [(100, 101.1, 100, 101)] + list(danach)
@@ -382,7 +387,37 @@ class Bot(unittest.TestCase):
             z = analysiere(self.ausbruch_kerzen(r, [(101, 101, 100.9, 101), (101, 115, 101, 114)]),
                            h4_reihe(r), regeln)[0]
             self.assertEqual(z.r_schutz, 2)
-        self.assertEqual(analysiere(self.ausbruch_kerzen(), h4_reihe()), [])  # Forex-Regeln: nein
+        self.assertEqual(analysiere(self.ausbruch_kerzen(), h4_reihe()), [])  # FVG-Regeln: nein
+
+    def test_forex_nur_kaeufe_und_yen_nur_einmal(self):
+        art = BOTS["forex"]
+        self.assertEqual(analysiere(self.ausbruch_kerzen(-1), h4_reihe(-1), art.regeln), [])
+        z, = analysiere(self.ausbruch_kerzen(), h4_reihe(), art.regeln)
+        g, = analysiere(self.ausbruch_kerzen(), h4_reihe(), BOTS["gold"].regeln)
+        self.assertAlmostEqual(z.risiko / g.risiko, 1.5)
+        e = protokoll.neuer_eintrag(z, FX["USDJPY"])
+        self.assertEqual(bot.gleiche_wette(z, FX["EURJPY"], [e]), ["USDJPY BUY"])
+
+    def test_forex_ablauf_neue_regeln(self):
+        # Kerzen so legen, dass der Ausbruch um 10 Uhr New York kommt
+        k = self.ausbruch_kerzen()
+        ende = datetime(2026, 12, 3, 15, tzinfo=timezone.utc)
+        k = [dataclasses.replace(x, zeit=ende - (len(k) - i) * M15) for i, x in enumerate(k)]
+        raus, buch = [], []
+        with mock.patch.object(bot, "kerzen", side_effect=lambda *a: k), \
+             mock.patch.object(bot, "h4_kerzen", side_effect=lambda *a: h4_reihe()), \
+             mock.patch.object(bot, "termine", return_value=[]), \
+             mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
+             mock.patch.dict(USD_KURS), \
+             mock.patch.object(bot, "sende", raus.append), mock.patch("builtins.print"):
+            bot.lauf(BOTS["forex"], False, {"gemeldet": {}}, buch, ende + timedelta(minutes=5))
+        self.assertEqual([e["symbol"] for e in buch], ["USD/JPY"])
+        self.assertIn("jetzt zum Marktpreis", raus[0])
+        self.assertIn("TESTBETRIEB", raus[0])
+
+    def test_alte_paare_bleiben_lesbar(self):
+        for e in protokoll.lade(BOTS["forex"]):
+            self.assertTrue(protokoll.markt(e).broker)
 
     def test_ausbruch_ablauf(self):
         def lauf(jetzt, k, buch):

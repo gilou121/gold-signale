@@ -13,32 +13,31 @@ Prüft XAU/USD etwa alle 15 Minuten gegen eine feste Checkliste und meldet Treff
 - **Entry:** sofort zum Marktpreis, aber nur nahe am gemeldeten Kurs
 - **SL:** 4 ATR (15 Minuten)
 
-Im Backtest Dezember 2022 bis Dezember 2026: 407 Trades, 34 % TP2, 23 % ohne Verlust, 43 % SL, im
-Schnitt +0.23 R. Bekannte YouTube-Setups (ICT Silver Bullet,
-TJR-Sweep, NY-Eröffnung) kamen im selben Zeitraum auf etwa null. Zufällige Einstiege im gleichen Trend kamen auf +0.06 R. Der Zeitraum war
-ein Goldanstieg; in längeren Seitwärtsphasen (2012 bis 2019) brachte die Idee auf Tageskerzen nichts.
+Im Backtest 2011 bis 2025 mit Spread und Übernachtkosten: 1219 Trades, 30 % TP2, 23 % ohne Verlust,
+46 % SL, im Schnitt +0.09 R, grösster Rückgang 35 R. Zufällige Einstiege im gleichen Trend: -0.01 R.
+Die Jahre 2017, 2018, 2021 und 2022 waren im Minus. In den starken Goldjahren 2023 bis 2026 lief es besser (+0.23 R, ohne Übernachtkosten).
 
-## Regeln für Währungen: FVG-Checkliste
+## Regeln für Währungen: Ausbruch beim Yen
 
-Ein Signal kommt nur, wenn alle vier Punkte erfüllt sind (Sell jeweils umgekehrt):
+Gleiche Idee wie bei Gold, für USD/JPY und EUR/JPY, aber:
 
-1. **Trend:** H4-Kurs > EMA50 > EMA200 und höher als vor einem Monat und vor einem Jahr.
-2. **Impulskerze:** mindestens 1.5 ATR, Schluss in Trendrichtung.
-3. **FVG:** Lücke von mindestens 0.3 ATR. Sie ist die Entry-Zone.
-4. **Strukturbruch:** Schluss über dem Hoch der 20 Kerzen vor dem Impuls.
+- **Nur Käufe.** Verkäufe verloren im Test und kosten jede Nacht Zinsen.
+- **SL:** 6 ATR (15 Minuten)
 
-- **Entry:** Limit-Order in der Mitte der Zone, gültig für 60 Kerzen (15 Handelsstunden)
-- **SL:** hinter dem Extrem der letzten 13 Kerzen, mindestens 3 ATR vom Entry entfernt
+Im Backtest 2011 bis 2025 mit Spread und geschätzten Übernachtkosten: 674 Trades, 29 % TP2, 27 % ohne Verlust,
+44 % SL, im Schnitt +0.12 R, grösster Rückgang 17 R. Zufällige Einstiege im gleichen Trend: -0.02 R.
+Vorsicht: Paare, Richtung und SL sind nach dem Test ausgewählt. Erwarte in Zukunft weniger.
+
+Die frühere FVG-Checkliste verlor auf denselben Kursen (2011 bis 2022) bei allen sechs Dollar-Paaren, im Schnitt -0.09 R.
 
 ## Für beide gilt
 
 - **TP1, TP2, TP3:** 1, 2 und 3 mal der SL-Abstand
 - **Nach TP1:** SL auf den Entry ziehen. Der Bot schickt dafür eine Nachricht.
-- **Nur ein Signal pro Richtung:** Solange eines läuft oder wartet, kommt kein zweites. Bei Währungen
-  zählt die Dollar-Richtung über alle Paare.
+- **Nur ein Signal pro Richtung:** Solange eines läuft oder wartet, kommt kein zweites. USD/JPY und
+  EUR/JPY zählen dabei zusammen, weil beide auf einen fallenden Yen setzen.
 
-Sweep, M15-Trend, EMA 9/21, RSI, ADX, Handelszeit und Discount/Premium werden geprüft und
-angezeigt, entscheiden aber nicht mit: Über 4 Jahre haben sie die Ergebnisse nicht verbessert.
+H4- und Monatstrend, M15-Trend und ADX werden geprüft und angezeigt, entscheiden aber nicht mit.
 Bei wichtigen US-Nachrichten (60 Minuten vorher bis 30 Minuten nachher) steht eine Warnung dabei.
 
 ## Erfolgskontrolle
@@ -56,10 +55,8 @@ Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
 
 ## Zweiter Bot: Währungen (Testbetrieb)
 
-FVG-Checkliste für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigenem Spread,
-Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bis 22 Uhr Zürich).
-
-**Im Backtest über 4 Jahre kam er nur auf etwa null.** Seine Signale sind nur fürs Demokonto.
+USD/JPY und EUR/JPY, mit eigenem Spread, Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr
+New York (etwa 8 bis 22 Uhr Zürich). Etwa ein Signal pro Woche. Neue Regeln, darum zuerst auf dem Demokonto.
 
 - **Wecker:** Der Job „Forex-Scan“ auf cron-job.org startet ihn Montag bis Freitag alle 15 Minuten.
 - **Anhalten:** Actions → Forex-Scan → ⋯ → Disable workflow

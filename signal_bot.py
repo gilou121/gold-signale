@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 import protokoll
 from daten import DatenFehler, h4_kerzen, kerzen, nur_handelszeit, termine
-from maerkte import BOTS, BotArt, Markt
+from maerkte import BOTS, USD_KURS, BotArt, Markt
 from strategie import (H4, M15, NEW_YORK, Regeln, Setup, analysiere, h4_trend, jahres_trend,
                        jetzt_utc, markt_offen)
 
@@ -219,6 +219,8 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
     fertig = [x for x in m15 if x.zeit + M15 <= jetzt]
     setups = analysiere(fertig, h4, regeln)
     kurs = m15[-1].c
+    if m.symbol == "USD/JPY":
+        USD_KURS["JPY"] = kurs
     wartend = sum(z.status == "wartet" and in_stunden(z, art) for z in setups)
     print(f"{m.broker}: letzte Kerze {m15[-1].zeit:%d.%m. %H:%M} UTC, "
           f"Kurs {kurs:.{m.stellen}f}, wartende Setups: {wartend}")
@@ -256,7 +258,7 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
             state["gemeldet"][schluessel(z, m)] = jetzt.isoformat()
             print(f"Gesendet: {m.broker} {z.id}")
 
-    trend = {1: "aufwärts, nur Buy", -1: "abwärts, nur Sell", 0: "unklar, nichts tun"}
+    trend = {1: "aufwärts, nur Buy", -1: "abwärts, nichts tun" if regeln.nur_kauf else "abwärts, nur Sell", 0: "unklar, nichts tun"}
     fertig_h4 = [x for x in h4 if x.zeit + H4 <= jetzt]
     letzter = (h4_trend if regeln.fvg else jahres_trend)(fertig_h4, regeln)[-1]
     print(f"{m.broker}: Trend {trend[letzter]}")
