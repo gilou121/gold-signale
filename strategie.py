@@ -31,6 +31,10 @@ class Regeln:
     sl_kerzen: int = 13          # SL hinter dem Extrem dieser Kerzen
     sl_puffer_atr: float = 0.1
     sl_min_atr: float = 3.0      # näher am Entry wird der SL zu oft vom Rauschen getroffen
+    fvg: bool = True
+    ausbruch: bool = False       # andere Strategie, für Gold besser, für Währungen nicht
+    ausbruch_kerzen: int = 220   # 55 Handelsstunden
+    ausbruch_sl_atr: float = 4.0
     max_alter: int = 60          # Order verfällt nach so vielen Kerzen (15 Stunden)
 
 
@@ -60,6 +64,7 @@ class Setup:
     r_tp2: Optional[float] = None       # alles bei TP2, SL bleibt stehen
     r_schutz: Optional[float] = None    # so meldet es der Bot: TP2, nach TP1 SL auf Einstand
     ende_schutz: Optional[datetime] = None
+    art: str = "FVG"                    # oder "Ausbruch": sofort zum Marktpreis einsteigen
 
     @property
     def richtung(self) -> int:
@@ -78,7 +83,7 @@ class Setup:
 
     @property
     def id(self) -> str:
-        return f"{self.seite}-{self.zeit:%Y%m%dT%H%M}"
+        return f"{self.seite}-{self.zeit:%Y%m%dT%H%M}" + ("-A" if self.art == "Ausbruch" else "")
 
 
 def markt_offen(t: datetime, pause: bool = True) -> bool:
@@ -133,9 +138,14 @@ def h4_trend(h4: List[Kerze], r: Regeln) -> List[int]:
     return aus
 
 
-def trend_je_m15(m15: List[Kerze], h4: List[Kerze], r: Regeln) -> List[int]:
+def jahres_trend(h4: List[Kerze], r: Regeln) -> List[int]:
+    return [0 if i < r.trend_jahr else 1 if x.c > h4[i - r.trend_jahr].c else -1
+            for i, x in enumerate(h4)]
+
+
+def je_m15(m15: List[Kerze], h4: List[Kerze], trend: List[int]) -> List[int]:
     """Nur H4-Kerzen, die vor Beginn der M15-Kerze schon fertig waren."""
-    trend, aus, j = h4_trend(h4, r), [], -1
+    aus, j = [], -1
     for x in m15:
         while j + 1 < len(h4) and h4[j + 1].zeit + H4 <= x.zeit:
             j += 1
@@ -181,7 +191,8 @@ class Analyse:
         self.k, self.r = m15, r
         schluss = [x.c for x in m15]
         self.atr = atr(m15, r.atr_laenge)
-        self.trend = trend_je_m15(m15, h4, r)
+        self.trend = je_m15(m15, h4, h4_trend(h4, r))
+        self.jahr = je_m15(m15, h4, jahres_trend(h4, r)) if r.ausbruch else []
         self.e9, self.e21, self.e50, self.e200 = (ema(schluss, n) for n in (9, 21, 50, 200))
         self.rsi, self.adx = rsi_adx(m15)
 
@@ -229,6 +240,25 @@ class Analyse:
         ])
 
 
+    def neuer_ausbruch(self, i: int) -> Optional[Setup]:
+        """Schluss über dem Hoch (unter dem Tief) der letzten 55 Stunden, mit dem Jahrestrend."""
+        k, r = self.k, self.r
+        if i < r.ausbruch_kerzen or not self.jahr[i]:
+            return None
+        s, c = self.jahr[i], k[i].c
+        davor = k[i - r.ausbruch_kerzen:i]
+        if not (c > max(x.h for x in davor) if s > 0 else c < min(x.l for x in davor)):
+            return None
+        return Setup("BUY" if s > 0 else "SELL", i, k[i].zeit + M15, c, c,
+                     c - s * r.ausbruch_sl_atr * self.atr[i], [
+                         ("Jahrestrend", True),
+                         ("Ausbruch aus 55 Stunden", True),
+                         ("H4- und Monatstrend", self.trend[i] == s),
+                         ("M15-Trend EMA50/200", (self.e50[i] - self.e200[i]) * s > 0),
+                         ("Trendstärke ADX", self.adx[i] >= 20),
+                     ], art="Ausbruch")
+
+
 def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
     """Spielt nach, was mit einer Limit-Order in der Zonenmitte passiert wäre.
 
@@ -238,7 +268,11 @@ def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
     """
     kauf, s = z.seite == "BUY", z.richtung
     letzte = z.index + max_alter
+    if z.art == "Ausbruch" and z.index + 1 >= len(k):
+        return
     for j in range(z.index + 1, min(letzte + 1, len(k))):
+        if z.art == "Ausbruch":
+            break
         if (k[j].l <= z.einstieg) if kauf else (k[j].h >= z.einstieg):
             break
     else:
@@ -288,7 +322,7 @@ def verfolge(z: Setup, k: List[Kerze], max_alter: int) -> None:
 def analysiere(m15: List[Kerze], h4: List[Kerze], r: Regeln = Regeln()) -> List[Setup]:
     """Findet alle Setups. Erwartet nur fertige M15-Kerzen."""
     a, alle = Analyse(m15, h4, r), []
-    for i in range(len(m15)):
+    for i in range(len(m15) if r.fvg else 0):
         neu = a.neues_setup(i)
         if not neu:
             continue
@@ -298,6 +332,11 @@ def analysiere(m15: List[Kerze], h4: List[Kerze], r: Regeln = Regeln()) -> List[
             continue
         verfolge(neu, m15, r.max_alter)
         alle.append(neu)
+    if r.ausbruch:
+        for neu in filter(None, map(a.neuer_ausbruch, range(len(m15)))):
+            verfolge(neu, m15, r.max_alter)
+            alle.append(neu)
+        alle.sort(key=lambda z: z.zeit)
     return alle
 
 

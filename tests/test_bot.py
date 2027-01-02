@@ -1,3 +1,4 @@
+import dataclasses
 import io
 import json
 import os
@@ -15,8 +16,9 @@ import daten
 import protokoll
 import signal_bot as bot
 from maerkte import BOTS, GOLD
-from strategie import H4, M15, Kerze, Regeln, analysiere, h4_trend, markt_offen, trend_je_m15
+from strategie import H4, M15, Kerze, Regeln, analysiere, h4_trend, markt_offen, je_m15
 
+GOLD_FVG = dataclasses.replace(BOTS["gold"], regeln=Regeln())  # Ablauf mit der FVG-Strategie prüfen
 FX = {m.broker: m for m in BOTS["forex"].maerkte}
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
@@ -123,7 +125,7 @@ class Strategie(unittest.TestCase):
         # eine riesige Gegenkerze, die während der M15-Kerzen noch läuft
         h4.append(Kerze(letzte, 9000, 9000, 1, 1))
         k = [Kerze(letzte + i * M15, 1, 1, 1, 1) for i in range(17)]
-        self.assertEqual(trend_je_m15(k, h4, Regeln()), [1] * 16 + [-1])
+        self.assertEqual(je_m15(k, h4, h4_trend(h4, Regeln(trend_jahr=400))), [1] * 16 + [-1])
 
     def test_kein_blick_in_die_zukunft(self):
         """Mit weniger Kerzen muss dasselbe herauskommen wie im Rückblick."""
@@ -232,7 +234,7 @@ class Bot(unittest.TestCase):
              mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
              mock.patch.object(bot, "sende", gesendet.append), \
              mock.patch("builtins.print"):
-            bot.lauf(BOTS[art], False, state, [] if buch is None else buch, jetzt)
+            bot.lauf(GOLD_FVG if art == "gold" else BOTS[art], False, state, [] if buch is None else buch, jetzt)
         return gesendet
 
     def lang(self, k):
@@ -300,11 +302,11 @@ class Bot(unittest.TestCase):
         self.assertTrue(bot.bericht_faellig(fr, {}))
         self.assertFalse(bot.bericht_faellig(fr, {"bericht": "2026-W51"}))
         self.assertFalse(bot.bericht_faellig(fr - timedelta(hours=1), {}))
-        self.assertIn("noch nichts", protokoll.wochenbericht([], fr, BOTS["gold"]))
+        self.assertIn("noch nichts", protokoll.wochenbericht([], fr, GOLD_FVG))
         e = protokoll.neuer_eintrag(analysiere(beispiel(), h4_reihe())[0], GOLD)
         e.update(zeit=fr.isoformat(), status="fertig", r=-1.0)
-        self.assertIn("0x TP2, 0x SL vermieden, 1x SL", protokoll.wochenbericht([e], fr, BOTS["gold"]))
-        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r=-1.0 - i / 99) for i in range(40)], fr, BOTS["gold"]))
+        self.assertIn("0x TP2, 0x SL vermieden, 1x SL", protokoll.wochenbericht([e], fr, GOLD_FVG))
+        self.assertIn("nicht mehr", protokoll.wochenbericht([dict(e, r=-1.0 - i / 99) for i in range(40)], fr, GOLD_FVG))
 
     def test_gueltig_ueber_wochenende(self):
         z, = analysiere(beispiel(), h4_reihe())
@@ -360,6 +362,52 @@ class Bot(unittest.TestCase):
         self.assertAlmostEqual(FX["USDJPY"].usd(0.20, 160), 1.25)
         self.assertEqual(FX["USDJPY"].abstand(0.20), "20 Pips")
         self.assertEqual(GOLD.usd(12, 3600), 12)
+
+    def ausbruch_kerzen(self, richtung=1, danach=()):
+        w = [(100, 100.2, 99.8, 100)] * 230 + [(100, 101.1, 100, 101)] + list(danach)
+        if richtung < 0:
+            w = [(200 - o, 200 - l, 200 - h, 200 - c) for o, h, l, c in w]
+        return reihe(w)
+
+    def test_ausbruch(self):
+        regeln = BOTS["gold"].regeln
+        for r, seite in ((1, "BUY"), (-1, "SELL")):
+            z, = analysiere(self.ausbruch_kerzen(r), h4_reihe(r), regeln)
+            self.assertEqual((z.seite, z.art, z.status, z.index), (seite, "Ausbruch", "wartet", 230))
+            self.assertLess((z.sl - z.einstieg) * r, -1)
+            self.assertEqual(analysiere(self.ausbruch_kerzen(r), h4_reihe(-r), regeln), [])
+            # nächste Kerze: sofort drin, auch ohne Rücklauf
+            z = analysiere(self.ausbruch_kerzen(r, [(101, 101.05, 100.9, 101)]), h4_reihe(r), regeln)[0]
+            self.assertEqual((z.status, z.ende_wartend), ("offen", 231))
+            z = analysiere(self.ausbruch_kerzen(r, [(101, 101, 100.9, 101), (101, 115, 101, 114)]),
+                           h4_reihe(r), regeln)[0]
+            self.assertEqual(z.r_schutz, 2)
+        self.assertEqual(analysiere(self.ausbruch_kerzen(), h4_reihe()), [])  # Forex-Regeln: nein
+
+    def test_ausbruch_ablauf(self):
+        def lauf(jetzt, k, buch):
+            raus = []
+            with mock.patch.object(bot, "kerzen", side_effect=lambda *a: k), \
+                 mock.patch.object(bot, "h4_kerzen", side_effect=lambda *a: h4_reihe()), \
+                 mock.patch.object(bot, "termine", return_value=[]), \
+                 mock.patch.object(bot, "nur_handelszeit", side_effect=lambda k, *a: k), \
+                 mock.patch.object(bot, "sende", raus.append), mock.patch("builtins.print"):
+                bot.lauf(BOTS["gold"], False, {"gemeldet": {}}, buch, jetzt)
+            return raus
+        k, buch = self.ausbruch_kerzen(), []
+        ende = k[-1].zeit + M15
+        self.assertEqual(lauf(ende + timedelta(minutes=21), k, []), [])  # zu spät
+        n, = lauf(ende + timedelta(minutes=2), k, buch)
+        self.assertIn("jetzt zum Marktpreis", n)
+        self.assertIn("Nicht mehr einsteigen über", n)
+        self.assertNotIn("Limit-Order", n)
+        self.assertEqual(buch[0]["art"], "Ausbruch")
+        weg = k + [Kerze(ende, 101, 103, 101, 103)]  # Kurs schon zu weit gelaufen
+        self.assertEqual(lauf(ende + timedelta(minutes=10), weg, []), [])
+        k2 = k + [Kerze(ende, 101, 101.6, 100.9, 101.5)]  # noch ein Hoch: kein zweites Signal
+        self.assertEqual(lauf(ende + M15, k2, buch), [])
+        k3 = k2 + [Kerze(ende + M15, 101.5, 120, 101.4, 119)]
+        self.assertIn("TP2 erreicht", lauf(ende + 2 * M15, k3, json.loads(json.dumps(buch)))[0])
 
     def test_backtest_bericht(self):
         k = beispiel(danach=[(103, 120, 102, 119)])

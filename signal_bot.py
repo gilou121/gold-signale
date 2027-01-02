@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 import protokoll
 from daten import DatenFehler, h4_kerzen, kerzen, nur_handelszeit, termine
 from maerkte import BOTS, BotArt, Markt
-from strategie import (H4, M15, NEW_YORK, Regeln, Setup, analysiere, h4_trend,
+from strategie import (H4, M15, NEW_YORK, Regeln, Setup, analysiere, h4_trend, jahres_trend,
                        jetzt_utc, markt_offen)
 
 ZUERICH = ZoneInfo("Europe/Zurich")
@@ -28,6 +28,8 @@ NICHT_MEHR_MELDEN = timedelta(minutes=90)  # ältere Ereignisse nicht nachreiche
 VERSPAETET = timedelta(minutes=20)
 NEWS_VORHER = timedelta(minutes=60)
 NEWS_NACHHER = timedelta(minutes=30)
+AUSBRUCH_FRISCH = timedelta(minutes=20)  # Einstieg zum Marktpreis: später nicht mehr melden
+MAX_ABSTAND = 0.25  # so weit (in R) darf der Kurs beim Ausbruch schon weg sein
 RISIKO_WARNUNG = 2.0  # Prozent des Kontos
 
 
@@ -128,10 +130,19 @@ def setup_text(z: Setup, m: Markt, kurs: float, jetzt: datetime, news: str,
     warnung = ""
     if alter > VERSPAETET.total_seconds() / 60:
         warnung += f"⚠️ Meldung ist {alter} Minuten alt, Chart prüfen\n"
+    if z.art == "Ausbruch":
+        grenze = z.einstieg + z.richtung * MAX_ABSTAND * z.risiko
+        entry = (f"Entry: <b>jetzt zum Marktpreis</b>, etwa {z.einstieg:{p}}\n"
+                 f"Nicht mehr einsteigen {'über' if kauf else 'unter'} <b>{grenze:{p}}</b>\n\n")
+        dauer = ""
+    else:
+        entry = (f"Entry Zone: <b>{z.unten:{p}} - {z.oben:{p}}</b>\n"
+                 f"Limit-Order: <b>{z.einstieg:{p}}</b>\n\n")
+        dauer = f"Gültig bis etwa {uhr(bis)}\n"
     return (f"🚨 <b>{z.seite} Setup Alert</b> {'🟢' if kauf else '🔴'}\n\n"
-            f"{'📈' if kauf else '📉'} Pair: <b>{m.broker}</b>\n\n"
-            f"Entry Zone: <b>{z.unten:{p}} - {z.oben:{p}}</b>\n"
-            f"Limit-Order: <b>{z.einstieg:{p}}</b>\n\n"
+            f"{'📈' if kauf else '📉'} Pair: <b>{m.broker}</b>\n"
+            f"Strategie: {z.art}\n\n"
+            f"{entry}"
             f"🛑 Stop Loss (SL): <b>{z.sl:{p}}</b>\n\n"
             f"✅ Take Profit Targets\n"
             f"TP1: <b>{z.tp(1):{p}}</b>\n"
@@ -139,7 +150,7 @@ def setup_text(z: Setup, m: Markt, kurs: float, jetzt: datetime, news: str,
             f"TP3: <b>{z.tp(3):{p}}</b> oder offen\n"
             f"🔒 Bei TP1 den SL auf den Entry ziehen, ich melde mich dann\n\n"
             f"Kurs jetzt: {kurs:{p}}\n"
-            f"Gültig bis etwa {uhr(bis)}\n"
+            f"{dauer}"
             f"{risiko_text(z, m)}\n\n"
             f"🔎 <b>Strategie-Check: {ja} von {len(z.pruefungen)}</b>\n{pruefung}\n\n"
             f"{news}\n{warnung}" + (f"{hinweis}\n" if hinweis else "") + "\n"
@@ -196,7 +207,7 @@ def bericht_faellig(jetzt: datetime, state: dict) -> bool:
 
 def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime):
     """Ein Markt: Ergebnisse melden, neue Setups melden. Gibt (Statuszeile, wartend) zurück."""
-    regeln = Regeln()
+    regeln = art.regeln
     # Läuft ein altes Signal noch, weiter zurück laden (kostet gleich viel)
     alt = (jetzt - timedelta(days=8)).isoformat()
     lange = any(protokoll.ist_offen(e) and protokoll.markt(e) == m and e["zeit"] < alt
@@ -227,9 +238,13 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
 
     neu = []
     for z in neue_setups(setups, m, art, jetzt, state):
+        if z.art == "Ausbruch" and (jetzt - z.zeit > AUSBRUCH_FRISCH or abs(
+                kurs - z.einstieg) > MAX_ABSTAND * z.risiko):
+            continue
         gleich = gleiche_wette(z, m, buch)
         if gleich:
-            state["gemeldet"][schluessel(z, m)] = jetzt.isoformat()  # auch später nicht senden
+            if z.art == "FVG":
+                state["gemeldet"][schluessel(z, m)] = jetzt.isoformat()  # auch später nicht senden
             print(f"Ausgelassen: {m.broker} {z.id}, es läuft schon {', '.join(gleich)}")
         else:
             neu.append(z)
@@ -242,7 +257,8 @@ def pruefe_markt(m: Markt, art: BotArt, state: dict, buch: list, jetzt: datetime
             print(f"Gesendet: {m.broker} {z.id}")
 
     trend = {1: "aufwärts, nur Buy", -1: "abwärts, nur Sell", 0: "unklar, nichts tun"}
-    letzter = h4_trend([x for x in h4 if x.zeit + H4 <= jetzt], regeln)[-1]
+    fertig_h4 = [x for x in h4 if x.zeit + H4 <= jetzt]
+    letzter = (h4_trend if regeln.fvg else jahres_trend)(fertig_h4, regeln)[-1]
     print(f"{m.broker}: Trend {trend[letzter]}")
     return f"{m.broker}: {kurs:.{m.stellen}f} (Trend {trend[letzter]})", wartend
 

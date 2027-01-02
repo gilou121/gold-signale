@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from strategie import Regeln
+
 
 @dataclass(frozen=True)
 class Markt:
@@ -47,11 +49,13 @@ class BotArt:
     test_schnitt: float
     stunden_ny: Tuple[int, int] = (0, 24)  # nur in diesen New Yorker Stunden suchen
     h4_merken: bool = False            # spart Abfragen beim Gratis-Plan
+    regeln: Regeln = Regeln()
     hinweis: str = ""                  # steht unter jedem Setup
 
 
 BOTS = {
-    "gold": BotArt("Gold", (GOLD,), "", (33, 23, 44), 0.19),
+    "gold": BotArt("Gold", (GOLD,), "", (34, 23, 43), 0.23,
+                   regeln=Regeln(fvg=False, ausbruch=True)),
     # USD/CNY fehlt mit Absicht: IC Markets führt es nicht (nur USDCNH).
     "forex": BotArt("Forex", (
         _paar("EUR/USD", 1.0), _paar("USD/JPY", 1.2, 3), _paar("GBP/USD", 1.3),

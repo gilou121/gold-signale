@@ -38,14 +38,14 @@ def markt(e: dict) -> Markt:
 def neuer_eintrag(z: Setup, m: Markt) -> dict:
     return {"id": z.id, "symbol": m.symbol, "seite": z.seite, "zeit": z.zeit.isoformat(),
             "unten": round(z.unten, 5), "oben": round(z.oben, 5), "sl": round(z.sl, 5),
-            "checks": [name for name, ok in z.pruefungen if ok],
+            "art": z.art, "checks": [name for name, ok in z.pruefungen if ok],
             "status": "wartet", "ziele": 0, "r": None, "r_tp2": None, "r_geteilt": None,
             "tp1_gemeldet": False, "gemeldet": False}
 
 
 def als_setup(e: dict) -> Setup:
     return Setup(e["seite"], -1, datetime.fromisoformat(e["zeit"]),
-                 e["unten"], e["oben"], e["sl"], [])
+                 e["unten"], e["oben"], e["sl"], [], art=e.get("art", "FVG"))
 
 
 def ist_offen(e: dict) -> bool:
@@ -136,6 +136,9 @@ def _zeile(titel: str, eintraege: list) -> str:
 
 
 def wochenbericht(eintraege: list, jetzt: datetime, art: BotArt) -> str:
+    # Nur die heutige Strategie zählen, sonst vermischen sich alte und neue Ergebnisse
+    aktiv = {"FVG"} if art.regeln.fvg else {"Ausbruch"}
+    eintraege = [e for e in eintraege if e.get("art", "FVG") in aktiv]
     ab = (jetzt - timedelta(days=7)).isoformat()
     woche = [e for e in eintraege if e["zeit"] > ab]
     fertig = [netto(e) for e in eintraege if e["r"] is not None]

@@ -12,7 +12,7 @@ from math import sqrt
 from daten import DatenFehler, kerzen, nur_handelszeit
 from maerkte import BOTS
 from signal_bot import in_stunden
-from strategie import H4, M15, Regeln, analysiere, jetzt_utc
+from strategie import H4, M15, analysiere, jetzt_utc
 
 
 def lade(symbol, intervall, ab):
@@ -94,6 +94,9 @@ def bericht(titel, setups) -> str:
         maerkte = list(dict.fromkeys(m.broker for m, _, _ in netto))
         if len(maerkte) > 1:
             aus += [zeile(n, [x for m, _, x in netto if m.broker == n]) for n in maerkte]
+        arten = sorted({z.art for _, z, _ in netto})
+        if len(arten) > 1:
+            aus += [zeile(a, [x for _, z, x in netto if z.art == a]) for a in arten]
         aus += [zeile(str(j), [x for _, z, x in netto if z.zeit.year == j])
                 for j in sorted({z.zeit.year for _, z in fertig})]
         aus += ["", f"- **Urteil: {urteil(r)}**",
@@ -109,7 +112,7 @@ def bericht(titel, setups) -> str:
     aus += ["", "## Letzte Signale", "", "| Zeit (UTC) | | Ergebnis |", "|---|---|---|"]
     for m, z in setups[-15:]:
         stand = z.status if z.r_schutz is None else f"{z.r_schutz:+.1f} R"
-        aus.append(f"| {z.zeit:%d.%m. %H:%M} | {m.broker} {z.seite} | {stand} |")
+        aus.append(f"| {z.zeit:%d.%m. %H:%M} | {m.broker} {z.seite} {z.art} | {stand} |")
     return "\n".join(aus + ["", "Ohne Swap und Slippage. Nachrichten sind nicht "
                             "herausgefiltert. 1 R = der Betrag, den du pro Trade riskierst."])
 
@@ -143,7 +146,7 @@ def main():
 def rechne(m, art, m15, h4, jetzt):
     m15 = [x for x in m15 if x.zeit + M15 <= jetzt]
     h4 = [x for x in h4 if x.zeit + H4 <= jetzt]
-    return [(m, z) for z in analysiere(m15, h4, Regeln()) if in_stunden(z, art)]
+    return [(m, z) for z in analysiere(m15, h4, art.regeln) if in_stunden(z, art)]
 
 
 if __name__ == "__main__":

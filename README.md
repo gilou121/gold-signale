@@ -5,7 +5,19 @@
 Prüft XAU/USD etwa alle 15 Minuten gegen eine feste Checkliste und meldet Treffer per Telegram.
 **Der Bot handelt nie selbst.** Er kann keine Orders aufgeben.
 
-## Regeln
+## Regeln für Gold: Ausbruch im Jahrestrend
+
+1. **Jahrestrend:** Kurs höher als vor einem Jahr = nur Buy, tiefer = nur Sell.
+2. **Ausbruch:** Eine 15-Minuten-Kerze schliesst über dem Hoch (Sell: unter dem Tief) der letzten 55 Stunden.
+
+- **Entry:** sofort zum Marktpreis, aber nur nahe am gemeldeten Kurs
+- **SL:** 4 ATR (15 Minuten)
+
+Im Backtest Dezember 2022 bis Dezember 2026: 407 Trades, 34 % TP2, 23 % ohne Verlust, 43 % SL, im
+Schnitt +0.23 R. Zufällige Einstiege im gleichen Trend kamen auf +0.06 R. Der Zeitraum war
+ein Goldanstieg; in längeren Seitwärtsphasen (2012 bis 2019) brachte die Idee auf Tageskerzen nichts.
+
+## Regeln für Währungen: FVG-Checkliste
 
 Ein Signal kommt nur, wenn alle vier Punkte erfüllt sind (Sell jeweils umgekehrt):
 
@@ -16,13 +28,13 @@ Ein Signal kommt nur, wenn alle vier Punkte erfüllt sind (Sell jeweils umgekehr
 
 - **Entry:** Limit-Order in der Mitte der Zone, gültig für 60 Kerzen (15 Handelsstunden)
 - **SL:** hinter dem Extrem der letzten 13 Kerzen, mindestens 3 ATR vom Entry entfernt
+
+## Für beide gilt
+
 - **TP1, TP2, TP3:** 1, 2 und 3 mal der SL-Abstand
 - **Nach TP1:** SL auf den Entry ziehen. Der Bot schickt dafür eine Nachricht.
 - **Nur ein Signal pro Richtung:** Solange eines läuft oder wartet, kommt kein zweites. Bei Währungen
   zählt die Dollar-Richtung über alle Paare.
-
-Mit Jahrestrend, SL-Mindestabstand und den letzten beiden Regeln sinken die vollen Stop-Losses im
-Backtest über 4 Jahre bei Gold von 11 auf etwa 3 pro Monat und bei Währungen von 40 auf 6.
 
 Sweep, M15-Trend, EMA 9/21, RSI, ADX, Handelszeit und Discount/Premium werden geprüft und
 angezeigt, entscheiden aber nicht mit: Über 4 Jahre haben sie die Ergebnisse nicht verbessert.
@@ -43,7 +55,7 @@ Gerechnet wird mit Kursen von Twelve Data, dein Broker kann leicht abweichen.
 
 ## Zweiter Bot: Währungen (Testbetrieb)
 
-Gleiche Regeln für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigenem Spread,
+FVG-Checkliste für EURUSD, USDJPY, GBPUSD, USDCHF, USDCAD und AUDUSD, mit eigenem Spread,
 Pips, Nachrichten beider Währungen und nur von 2 bis 16 Uhr New York (etwa 8 bis 22 Uhr Zürich).
 
 **Im Backtest über 4 Jahre kam er nur auf etwa null.** Seine Signale sind nur fürs Demokonto.
